@@ -1,0 +1,22 @@
+# Build results
+bin/
+obj/
+publish/
+dist/
+
+# Visual Studio / IDE
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs / local diagnostics
+*.log
+diag.txt
