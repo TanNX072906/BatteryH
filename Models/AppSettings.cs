@@ -9,6 +9,11 @@ public sealed class AppSettings
     /// </summary>
     public Dictionary<string, bool> DeviceTaskbarOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Per-device explicit category override (lets users manually correct category if needed).
+    /// </summary>
+    public Dictionary<string, DeviceCategory> DeviceCategoryOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public int LowBatteryThreshold { get; set; } = 20;
 
     public bool EnableLowBatteryNotifications { get; set; } = true;

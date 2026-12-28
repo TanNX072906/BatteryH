@@ -41,6 +41,7 @@ public sealed class SettingsService
                 if (loaded is not null)
                 {
                     loaded.DeviceTaskbarOverrides ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                    loaded.DeviceCategoryOverrides ??= new Dictionary<string, DeviceCategory>(StringComparer.OrdinalIgnoreCase);
                     loaded.PollingIntervalSeconds = Math.Clamp(loaded.PollingIntervalSeconds, 30, 1800);
                     loaded.LowBatteryThreshold = Math.Clamp(loaded.LowBatteryThreshold, 5, 50);
                     return loaded;

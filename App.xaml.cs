@@ -164,6 +164,19 @@ public partial class App : System.Windows.Application
             var combined = btDevices
                 .Concat(usbDevices)
                 .Concat(extraGamepads)
+                .ToList();
+
+            // Apply any user-defined category overrides and re-evaluate taskbar default
+            foreach (var d in combined)
+            {
+                if (_settingsService.Settings.DeviceCategoryOverrides.TryGetValue(d.Id, out var customCat))
+                {
+                    d.Category = customCat;
+                    d.ShowOnTaskbar = _settingsService.Settings.ShouldShowOnTaskbar(d.Id, customCat);
+                }
+            }
+
+            combined = combined
                 .OrderByDescending(d => d.IsConnected)
                 .ThenByDescending(d => d.HasBatteryInfo)
                 .ThenByDescending(d => d.ShowOnTaskbar)
@@ -199,6 +212,31 @@ public partial class App : System.Windows.Application
 
         _trayManager.UpdateDevices(_currentDevices);
         _mainWindow?.UpdateSummary(_currentDevices);
+    }
+
+    public void CycleDeviceCategory(string deviceId)
+    {
+        var match = _currentDevices.FirstOrDefault(d => d.Id.Equals(deviceId, StringComparison.OrdinalIgnoreCase));
+        if (match is null) return;
+
+        var order = new[]
+        {
+            DeviceCategory.Headphones,
+            DeviceCategory.Mouse,
+            DeviceCategory.Keyboard,
+            DeviceCategory.Gamepad,
+            DeviceCategory.Speaker,
+            DeviceCategory.Other
+        };
+        var nextIdx = (Array.IndexOf(order, match.Category) + 1) % order.Length;
+        var nextCat = order[nextIdx];
+
+        match.Category = nextCat;
+        _settingsService.Settings.DeviceCategoryOverrides[deviceId] = nextCat;
+        _settingsService.Save();
+
+        _trayManager.UpdateDevices(_currentDevices);
+        _mainWindow?.UpdateDevices(_currentDevices);
     }
 
     public void ApplySettingsChanged()

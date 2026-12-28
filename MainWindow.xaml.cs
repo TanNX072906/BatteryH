@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using BatteryH.Models;
 using BatteryH.Services;
 
@@ -61,31 +62,118 @@ public partial class MainWindow : Window
     {
         var connected = devices.Count(d => d.IsConnected);
         var onTaskbar = devices.Count(d => d.ShowOnTaskbar && (d.IsConnected || _settingsService.Settings.ShowDisconnectedOnTaskbar));
-        SummaryText.Text = $"{devices.Count} thiết bị (Bluetooth & USB)  •  {connected} đang kết nối  •  {onTaskbar} đang hiển thị trên Taskbar";
+
+        NavAllCountText.Text = devices.Count.ToString();
+        NavTaskbarCountText.Text = onTaskbar.ToString();
+
+        KpiConnectedText.Text = connected.ToString();
+        KpiTaskbarText.Text = onTaskbar.ToString();
+
+        var lowest = devices
+            .Where(d => d.IsConnected && d.BatteryPercent.HasValue)
+            .OrderBy(d => d.BatteryPercent!.Value)
+            .FirstOrDefault();
+
+        if (lowest is not null)
+        {
+            var pct = lowest.BatteryPercent!.Value;
+            KpiLowestBatteryText.Text = $"{pct}%";
+            KpiLowestDeviceText.Text = lowest.Name;
+            KpiLowestBatteryText.Foreground = pct switch
+            {
+                <= 20 => new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68)),
+                <= 45 => new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11)),
+                _ => new SolidColorBrush(System.Windows.Media.Color.FromRgb(34, 197, 94))
+            };
+        }
+        else
+        {
+            KpiLowestBatteryText.Text = "--";
+            KpiLowestDeviceText.Text = "Chưa có dữ liệu";
+            KpiLowestBatteryText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
+        }
     }
 
     public void SetRefreshingState(bool isRefreshing)
     {
         RefreshButton.IsEnabled = !isRefreshing;
-        RefreshButton.Content = isRefreshing ? "Đang quét..." : "Làm mới";
+        RefreshButtonText.Text = isRefreshing ? "Đang quét..." : "Làm mới ngay";
+    }
+
+    private void Navigation_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+
+        if (NavSettingsRadio.IsChecked == true)
+        {
+            DevicesViewGrid.Visibility = Visibility.Collapsed;
+            SettingsViewScroll.Visibility = Visibility.Visible;
+            return;
+        }
+
+        SettingsViewScroll.Visibility = Visibility.Collapsed;
+        DevicesViewGrid.Visibility = Visibility.Visible;
+
+        if (NavTaskbarRadio.IsChecked == true)
+        {
+            PageTitleText.Text = "Thiết bị đang hiển thị trên Taskbar";
+            PageSubtitleText.Text = "Danh sách các thiết bị được ghim icon % pin trên thanh Taskbar";
+        }
+        else
+        {
+            PageTitleText.Text = "Tất cả thiết bị không dây";
+            PageSubtitleText.Text = "Nhấn vào biểu tượng thiết bị để đổi loại icon • Gạt công tắc để bật/tắt trên thanh Taskbar";
+        }
+
+        ApplyFilter();
     }
 
     private void ApplyFilter()
     {
         IEnumerable<BluetoothDeviceInfo> filtered = _allDevices;
 
-        if (FilterTaskbarRadio.IsChecked == true)
+        if (NavTaskbarRadio.IsChecked == true)
         {
             filtered = filtered.Where(d => d.ShowOnTaskbar);
         }
-        else if (FilterConnectedRadio.IsChecked == true)
+
+        if (FilterOnlineRadio.IsChecked == true)
         {
             filtered = filtered.Where(d => d.IsConnected);
+        }
+        else if (FilterHeadphonesRadio.IsChecked == true)
+        {
+            filtered = filtered.Where(d => d.Category == DeviceCategory.Headphones);
+        }
+        else if (FilterMouseRadio.IsChecked == true)
+        {
+            filtered = filtered.Where(d => d.Category == DeviceCategory.Mouse);
+        }
+        else if (FilterKeyboardRadio.IsChecked == true)
+        {
+            filtered = filtered.Where(d => d.Category == DeviceCategory.Keyboard);
+        }
+
+        var query = SearchTextBox?.Text?.Trim();
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            filtered = filtered.Where(d =>
+                d.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                d.CategoryDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                d.ConnectionType.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
 
         var list = filtered.ToList();
         DevicesItemsControl.ItemsSource = list;
         EmptyStatePanel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        SearchPlaceholderText.Visibility = string.IsNullOrEmpty(SearchTextBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        ApplyFilter();
     }
 
     private void FilterChanged(object sender, RoutedEventArgs e)
@@ -111,6 +199,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void CategoryBadge_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is string deviceId)
+        {
+            _app.CycleDeviceCategory(deviceId);
+        }
+    }
+
     private void DeviceTaskbarToggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.CheckBox cb && cb.Tag is string deviceId)
@@ -118,7 +214,7 @@ public partial class MainWindow : Window
             var isChecked = cb.IsChecked == true;
             _app.SetDeviceTaskbarVisibility(deviceId, isChecked);
 
-            if (FilterTaskbarRadio.IsChecked == true)
+            if (NavTaskbarRadio.IsChecked == true)
             {
                 ApplyFilter();
             }

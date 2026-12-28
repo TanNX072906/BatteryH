@@ -1,344 +1,591 @@
 <Window x:Class="BatteryH.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BatteryH — Quản lý pin thiết bị Bluetooth &amp; USB Receiver"
+        Title="BatteryH — Quản lý pin thiết bị không dây"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="700" Height="640"
-        MinWidth="560" MinHeight="480"
+        Width="880" Height="620"
+        MinWidth="740" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBackgroundBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="Segoe UI Variable Text, Segoe UI">
 
-    <Grid Margin="20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="210"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,14">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <Image Source="pack://application:,,,/Assets/logo.png"
-                       Width="40" Height="40"
-                       RenderOptions.BitmapScalingMode="HighQuality"
-                       Margin="0,0,12,0"
-                       VerticalAlignment="Center"/>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="BatteryH"
-                               FontSize="22"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock x:Name="SummaryText"
-                               Text="Đang quét thiết bị Bluetooth &amp; USB Receiver..."
-                               FontSize="12.5"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               Margin="0,2,0,0"/>
-                </StackPanel>
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="TaskbarSettingsButton"
-                        Content="Ghim trên Taskbar"
-                        Style="{StaticResource ModernButtonStyle}"
-                        Margin="0,0,8,0"
-                        ToolTip="Mở cài đặt Taskbar của Windows 11 để ghim icon BatteryH cạnh Wi-Fi &amp; Volume"
-                        Click="TaskbarSettingsButton_Click"/>
-                <Button x:Name="RefreshButton"
-                        Content="Làm mới"
-                        Style="{StaticResource ModernButtonStyle}"
-                        Click="RefreshButton_Click"/>
-            </StackPanel>
-        </Grid>
-
-        <!-- Filter Bar -->
-        <Grid Grid.Row="1" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0"
-                    Background="#20232C"
-                    BorderBrush="{StaticResource CardBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="3">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="FilterAllRadio"
-                                 Content="Tất cả"
-                                 IsChecked="True"
-                                 Style="{StaticResource FilterPillStyle}"
-                                 Checked="FilterChanged"/>
-                    <RadioButton x:Name="FilterTaskbarRadio"
-                                 Content="Hiển thị trên Taskbar"
-                                 Style="{StaticResource FilterPillStyle}"
-                                 Checked="FilterChanged"/>
-                    <RadioButton x:Name="FilterConnectedRadio"
-                                 Content="Đang kết nối"
-                                 Style="{StaticResource FilterPillStyle}"
-                                 Checked="FilterChanged"/>
-                </StackPanel>
-            </Border>
-
-            <TextBlock Grid.Column="1"
-                       Text="Mặc định hiện Tai nghe, Chuột, Bàn phím"
-                       FontSize="11.5"
-                       Foreground="{StaticResource TextSecondaryBrush}"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Center"/>
-        </Grid>
-
-        <!-- Device List -->
-        <Border Grid.Row="2"
-                Background="#14161B"
+        <!-- LEFT SIDEBAR (App Shell Navigation) -->
+        <Border Grid.Column="0"
+                Background="{StaticResource SidebarBackgroundBrush}"
                 BorderBrush="{StaticResource CardBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="10"
-                Padding="8">
-            <Grid>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <ItemsControl x:Name="DevicesItemsControl">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{StaticResource CardBackgroundBrush}"
-                                        BorderBrush="{StaticResource CardBorderBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="14,12"
-                                        Margin="0,0,0,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="42"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="125"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-
-                                        <!-- Category Icon -->
-                                        <Border Grid.Column="0"
-                                                Width="36" Height="36"
-                                                CornerRadius="8"
-                                                Background="#2B303E"
-                                                HorizontalAlignment="Left"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding CategoryGlyph}"
-                                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                       FontSize="16"
-                                                       Foreground="{StaticResource AccentBrush}"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
-                                        </Border>
-
-                                        <!-- Name & Metadata -->
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,12,0">
-                                            <TextBlock Text="{Binding Name}"
-                                                       FontSize="14"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                                <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,5,0">
-                                                    <Ellipse.Style>
-                                                        <Style TargetType="Ellipse">
-                                                            <Setter Property="Fill" Value="#5A6170"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                                                    <Setter Property="Fill" Value="#34D399"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Ellipse.Style>
-                                                </Ellipse>
-                                                <TextBlock Text="{Binding ConnectionStatusDisplay}"
-                                                           FontSize="11.5"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                <TextBlock Text="  •  "
-                                                           FontSize="11.5"
-                                                           Foreground="{StaticResource MutedBrush}"/>
-                                                <TextBlock Text="{Binding CategoryDisplay}"
-                                                           FontSize="11.5"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                <TextBlock Text="  •  "
-                                                           FontSize="11.5"
-                                                           Foreground="{StaticResource MutedBrush}"/>
-                                                <TextBlock Text="{Binding ConnectionType}"
-                                                           FontSize="11.5"
-                                                           Foreground="{StaticResource MutedBrush}"/>
-                                            </StackPanel>
-                                        </StackPanel>
-
-                                        <!-- Battery Indicator -->
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <TextBlock Text="{Binding BatteryDisplay}"
-                                                       FontSize="14"
-                                                       FontWeight="Bold"
-                                                       HorizontalAlignment="Right">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="#9BA3B4"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="High">
-                                                                <Setter Property="Foreground" Value="#34D399"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="Medium">
-                                                                <Setter Property="Foreground" Value="#FBBF24"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="Low">
-                                                                <Setter Property="Foreground" Value="#F87171"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-
-                                            <ProgressBar Height="5"
-                                                         Margin="0,5,0,0"
-                                                         Minimum="0" Maximum="100"
-                                                         Value="{Binding BatteryPercent, FallbackValue=0, TargetNullValue=0}"
-                                                         Background="#2E3340"
-                                                         BorderThickness="0">
-                                                <ProgressBar.Style>
-                                                    <Style TargetType="ProgressBar">
-                                                        <Setter Property="Foreground" Value="#5A6170"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="High">
-                                                                <Setter Property="Foreground" Value="#34D399"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="Medium">
-                                                                <Setter Property="Foreground" Value="#FBBF24"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding BatteryLevelState}" Value="Low">
-                                                                <Setter Property="Foreground" Value="#F87171"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </ProgressBar.Style>
-                                            </ProgressBar>
-                                        </StackPanel>
-
-                                        <!-- Show on Taskbar Toggle -->
-                                        <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                            <CheckBox Style="{StaticResource ToggleSwitchStyle}"
-                                                      IsChecked="{Binding ShowOnTaskbar, Mode=TwoWay}"
-                                                      Tag="{Binding Id}"
-                                                      ToolTip="Bật để hiển thị % pin thiết bị này trên thanh Taskbar"
-                                                      Click="DeviceTaskbarToggle_Click"/>
-                                            <TextBlock Text="Taskbar"
-                                                       FontSize="10.5"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       HorizontalAlignment="Center"
-                                                       Margin="0,2,0,0"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-
-                <!-- Empty State -->
-                <StackPanel x:Name="EmptyStatePanel"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center"
-                            Visibility="Collapsed">
-                    <TextBlock Text="Không có thiết bị Bluetooth / USB Receiver nào phù hợp"
-                               FontSize="14"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               HorizontalAlignment="Center"/>
-                    <TextBlock Text="Hãy kết nối tai nghe, chuột, bàn phím Bluetooth hoặc cắm đầu thu USB rồi nhấn Làm mới."
-                               FontSize="12"
-                               Foreground="{StaticResource MutedBrush}"
-                               Margin="0,4,0,0"
-                               HorizontalAlignment="Center"/>
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <!-- Settings Panel -->
-        <Border Grid.Row="3"
-                Background="{StaticResource CardBackgroundBrush}"
-                BorderBrush="{StaticResource CardBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="10"
-                Padding="14,12"
-                Margin="0,12,0,0">
+                BorderThickness="0,0,1,0"
+                Padding="16,20">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
 
-                <CheckBox x:Name="StartWithWindowsCheckBox"
-                          Grid.Row="0" Grid.Column="0"
-                          Content="Tự khởi động cùng Windows"
-                          Foreground="{StaticResource TextPrimaryBrush}"
-                          Style="{StaticResource ToggleSwitchStyle}"
-                          Margin="0,0,12,10"
-                          Click="SettingControl_Changed"/>
-
-                <CheckBox x:Name="ShowDisconnectedCheckBox"
-                          Grid.Row="0" Grid.Column="1"
-                          Content="Giữ icon trên Taskbar khi ngắt kết nối"
-                          Foreground="{StaticResource TextPrimaryBrush}"
-                          Style="{StaticResource ToggleSwitchStyle}"
-                          Margin="0,0,0,10"
-                          Click="SettingControl_Changed"/>
-
-                <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox x:Name="LowBatteryAlertCheckBox"
-                              Content="Báo pin yếu dưới"
-                              Foreground="{StaticResource TextPrimaryBrush}"
-                              Style="{StaticResource ToggleSwitchStyle}"
-                              Click="SettingControl_Changed"/>
-                    <ComboBox x:Name="ThresholdComboBox"
-                              Width="68"
-                              Margin="8,0,0,0"
-                              SelectionChanged="SettingCombo_SelectionChanged">
-                        <ComboBoxItem Content="10%" Tag="10"/>
-                        <ComboBoxItem Content="15%" Tag="15"/>
-                        <ComboBoxItem Content="20%" Tag="20"/>
-                        <ComboBoxItem Content="25%" Tag="25"/>
-                        <ComboBoxItem Content="30%" Tag="30"/>
-                    </ComboBox>
+                <!-- Brand Header -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="4,0,0,24">
+                    <Image Source="pack://application:,,,/Assets/logo.png"
+                           Width="38" Height="38"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           VerticalAlignment="Center"/>
+                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="BatteryH"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="v1.2.0 • Siêu nhẹ"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextMutedBrush}"/>
+                    </StackPanel>
                 </StackPanel>
 
-                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Chu kỳ cập nhật:"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0"/>
-                    <ComboBox x:Name="IntervalComboBox"
-                              Width="100"
-                              SelectionChanged="SettingCombo_SelectionChanged">
-                        <ComboBoxItem Content="1 phút" Tag="60"/>
-                        <ComboBoxItem Content="3 phút" Tag="180"/>
-                        <ComboBoxItem Content="5 phút" Tag="300"/>
-                        <ComboBoxItem Content="10 phút" Tag="600"/>
-                    </ComboBox>
+                <!-- Navigation Menu -->
+                <StackPanel Grid.Row="1">
+                    <TextBlock Text="QUẢN LÝ"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="8,0,0,8"/>
+
+                    <RadioButton x:Name="NavDevicesRadio"
+                                 GroupName="MainNav"
+                                 IsChecked="True"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 Checked="Navigation_Changed">
+                        <Grid Width="154">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE702;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Text="Tất cả thiết bị" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Border Background="#1E293B" CornerRadius="10" Padding="7,1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock x:Name="NavAllCountText" Text="0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </Border>
+                        </Grid>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavTaskbarRadio"
+                                 GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 Checked="Navigation_Changed">
+                        <Grid Width="154">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE718;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Text="Trên Taskbar" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Border Background="#0C4A6E" CornerRadius="10" Padding="7,1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock x:Name="NavTaskbarCountText" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                            </Border>
+                        </Grid>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavSettingsRadio"
+                                 GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavStyle}"
+                                 Checked="Navigation_Changed">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBlock Text="Cài đặt" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+
+                <!-- Bottom Sidebar Actions -->
+                <StackPanel Grid.Row="2">
+                    <Button x:Name="RefreshButton"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,0,8"
+                            Click="RefreshButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="RefreshButtonText" Text="Làm mới ngay" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource ModernButtonStyle}"
+                            ToolTip="Mở cài đặt Taskbar Windows 11 để ghim icon BatteryH cạnh Wi-Fi &amp; Volume"
+                            Click="TaskbarSettingsButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="Ghim trên Taskbar" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Footer Tip -->
-        <TextBlock Grid.Row="4"
-                   Text="Mẹo: Đóng cửa sổ này sẽ thu gọn BatteryH xuống thanh Taskbar để chạy ngầm siêu nhẹ. Kéo icon từ mũi tên ^ ra thanh Taskbar để ghim cạnh Wi-Fi &amp; Volume."
-                   FontSize="11.5"
-                   Foreground="{StaticResource TextSecondaryBrush}"
-                   TextWrapping="Wrap"
-                   Margin="2,10,2,0"/>
+        <!-- RIGHT MAIN CONTENT AREA -->
+        <Grid Grid.Column="1" Margin="24,20">
+
+            <!-- VIEW 1: DEVICES & TASKBAR MANAGEMENT -->
+            <Grid x:Name="DevicesViewGrid">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Page Header -->
+                <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                    <TextBlock x:Name="PageTitleText"
+                               Text="Tất cả thiết bị không dây"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock x:Name="PageSubtitleText"
+                               Text="Nhấn vào biểu tượng thiết bị để đổi loại icon • Gạt công tắc để bật/tắt trên thanh Taskbar"
+                               FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,3,0,0"/>
+                </StackPanel>
+
+                <!-- KPI Status Strip (3 Cards) -->
+                <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,16">
+                    <!-- KPI 1: Connected -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,12"
+                            Margin="0,0,8,0">
+                        <StackPanel>
+                            <TextBlock Text="ĐANG KẾT NỐI" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock x:Name="KpiConnectedText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource SuccessBrush}"/>
+                                <TextBlock Text=" thiết bị" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Bottom" Margin="2,0,0,3"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- KPI 2: Pinned to Taskbar -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,12"
+                            Margin="4,0,4,0">
+                        <StackPanel>
+                            <TextBlock Text="HIỆN TRÊN TASKBAR" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock x:Name="KpiTaskbarText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Text=" icon đang bật" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Bottom" Margin="2,0,0,3"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- KPI 3: Lowest Battery -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,12"
+                            Margin="8,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="PIN THẤP NHẤT (ONLINE)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock x:Name="KpiLowestBatteryText" Text="--" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="KpiLowestDeviceText" Text="" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Bottom" Margin="6,0,0,3" TextTrimming="CharacterEllipsis" MaxWidth="115"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <!-- Search & Quick Filter Bar -->
+                <Grid Grid.Row="2" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Search Box -->
+                    <Border Grid.Column="0"
+                            Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="10,0"
+                            Height="34"
+                            Margin="0,0,10,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="&#xE721;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="12.5"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"/>
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <TextBox x:Name="SearchTextBox"
+                                         Background="Transparent"
+                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                         CaretBrush="{StaticResource AccentBrush}"
+                                         BorderThickness="0"
+                                         FontSize="12.5"
+                                         VerticalContentAlignment="Center"
+                                         TextChanged="SearchTextBox_TextChanged"/>
+                                <TextBlock x:Name="SearchPlaceholderText"
+                                           Text="Tìm thiết bị (G435, M71, VXE...)"
+                                           FontSize="12.5"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           IsHitTestVisible="False"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Quick Category Filter Pills -->
+                    <Border Grid.Column="1"
+                            Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="3">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="FilterAllRadio" GroupName="CatFilter" Content="Tất cả" IsChecked="True" Style="{StaticResource FilterPillStyle}" Checked="FilterChanged"/>
+                            <RadioButton x:Name="FilterOnlineRadio" GroupName="CatFilter" Content="Online" Style="{StaticResource FilterPillStyle}" Checked="FilterChanged"/>
+                            <RadioButton x:Name="FilterHeadphonesRadio" GroupName="CatFilter" Content="Tai nghe" Style="{StaticResource FilterPillStyle}" Checked="FilterChanged"/>
+                            <RadioButton x:Name="FilterMouseRadio" GroupName="CatFilter" Content="Chuột" Style="{StaticResource FilterPillStyle}" Checked="FilterChanged"/>
+                            <RadioButton x:Name="FilterKeyboardRadio" GroupName="CatFilter" Content="Bàn phím" Style="{StaticResource FilterPillStyle}" Checked="FilterChanged"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Device Cards List -->
+                <Grid Grid.Row="3">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                        <ItemsControl x:Name="DevicesItemsControl">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="10"
+                                            BorderThickness="1"
+                                            Padding="14,12"
+                                            Margin="0,0,0,8">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{StaticResource CardBackgroundBrush}"/>
+                                                <Setter Property="BorderBrush" Value="{StaticResource CardBorderBrush}"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource CardHoverBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="#334155"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="52"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="135"/>
+                                                <ColumnDefinition Width="96"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Clickable Category Icon Badge (matches Taskbar icon color!) -->
+                                            <Button Grid.Column="0"
+                                                    Style="{StaticResource CategoryBadgeButtonStyle}"
+                                                    HorizontalAlignment="Left"
+                                                    Tag="{Binding Id}"
+                                                    ToolTip="Nhấn để đổi loại thiết bị (Tai nghe / Chuột / Bàn phím / Tay cầm / Loa)"
+                                                    Click="CategoryBadge_Click">
+                                                <TextBlock Text="{Binding CategoryGlyph}"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="18"
+                                                           Foreground="{Binding CategoryAccentHex}"/>
+                                            </Button>
+
+                                            <!-- Name, Status Pill & Metadata -->
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,14,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Name}"
+                                                               FontSize="14.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxWidth="250"
+                                                               VerticalAlignment="Center"/>
+
+                                                    <!-- Connection Status Pill -->
+                                                    <Border CornerRadius="10" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#1E293B"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                        <Setter Property="Background" Value="#052E16"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Width="6" Height="6" VerticalAlignment="Center" Margin="0,0,5,0">
+                                                                <Ellipse.Style>
+                                                                    <Style TargetType="Ellipse">
+                                                                        <Setter Property="Fill" Value="#64748B"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                <Setter Property="Fill" Value="#22C55E"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Ellipse.Style>
+                                                            </Ellipse>
+                                                            <TextBlock Text="{Binding ConnectionStatusDisplay}" FontSize="10.5" FontWeight="SemiBold">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#94A3B8"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                <Setter Property="Foreground" Value="#4ADE80"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                    <TextBlock Text="{Binding CategoryDisplay}"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{Binding CategoryAccentHex}"/>
+                                                    <TextBlock Text="  •  " FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                                    <TextBlock Text="{Binding ConnectionType}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <!-- Battery Level Display + Visual Meter -->
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,18,0">
+                                                <TextBlock Text="{Binding BatteryDisplay}"
+                                                           FontSize="16"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Right">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#64748B"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding BatteryLevelState}" Value="High">
+                                                                    <Setter Property="Foreground" Value="#22C55E"/>
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding BatteryLevelState}" Value="Medium">
+                                                                    <Setter Property="Foreground" Value="#F59E0B"/>
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding BatteryLevelState}" Value="Low">
+                                                                    <Setter Property="Foreground" Value="#EF4444"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+
+                                                <Border Height="6" CornerRadius="3" Background="#1E293B" Margin="0,6,0,0" ClipToBounds="True">
+                                                    <ProgressBar Minimum="0" Maximum="100"
+                                                                 Value="{Binding BatteryPercent, FallbackValue=0, TargetNullValue=0}"
+                                                                 Background="Transparent"
+                                                                 BorderThickness="0">
+                                                        <ProgressBar.Style>
+                                                            <Style TargetType="ProgressBar">
+                                                                <Setter Property="Foreground" Value="#475569"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding BatteryLevelState}" Value="High">
+                                                                        <Setter Property="Foreground" Value="#22C55E"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding BatteryLevelState}" Value="Medium">
+                                                                        <Setter Property="Foreground" Value="#F59E0B"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding BatteryLevelState}" Value="Low">
+                                                                        <Setter Property="Foreground" Value="#EF4444"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ProgressBar.Style>
+                                                    </ProgressBar>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- Taskbar Toggle Switch -->
+                                            <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                <CheckBox Style="{StaticResource ToggleSwitchStyle}"
+                                                          IsChecked="{Binding ShowOnTaskbar, Mode=TwoWay}"
+                                                          Tag="{Binding Id}"
+                                                          ToolTip="Bật để hiển thị icon % pin của thiết bị này trên thanh Taskbar"
+                                                          Click="DeviceTaskbarToggle_Click"/>
+                                                <TextBlock Text="Hiện Taskbar"
+                                                           FontSize="10.5"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- Empty State -->
+                    <StackPanel x:Name="EmptyStatePanel"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                Visibility="Collapsed">
+                        <TextBlock Text="&#xE702;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="32"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,8"/>
+                        <TextBlock Text="Không có thiết bị nào khớp bộ lọc"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"/>
+                        <TextBlock Text="Thử đổi bộ lọc hoặc nhấn Làm mới ngay ở thanh bên trái."
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,4,0,0"
+                                   HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <!-- VIEW 2: DEDICATED SETTINGS VIEW -->
+            <ScrollViewer x:Name="SettingsViewScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="Cài đặt BatteryH"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <TextBlock Text="Tùy chỉnh chạy nền, cảnh báo pin yếu và tần suất quét để tối ưu tài nguyên"
+                               FontSize="12"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,3,0,18"/>
+
+                    <!-- Group 1: System & Startup -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="18,16"
+                            Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="HỆ THỐNG &amp; KHỞI ĐỘNG" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Tự khởi động cùng Windows" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Tự chạy ngầm ở chế độ thu gọn (--minimized) ngay khi mở máy" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox x:Name="StartWithWindowsCheckBox"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          HorizontalAlignment="Right"
+                                          Click="SettingControl_Changed"/>
+                            </Grid>
+
+                            <Separator Background="{StaticResource CardBorderBrush}" Margin="0,0,0,14"/>
+
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Giữ icon trên Taskbar khi ngắt kết nối" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Tắt mục này để tự ẩn icon khi thiết bị tắt nguồn, giữ thanh Taskbar luôn gọn" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox x:Name="ShowDisconnectedCheckBox"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          HorizontalAlignment="Right"
+                                          Click="SettingControl_Changed"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Group 2: Alerts & Resource Efficiency -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="18,16"
+                            Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="CẢNH BÁO PIN &amp; TIẾT KIỆM TÀI NGUYÊN" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Cảnh báo khi pin yếu" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Chỉ thông báo 1 lần mỗi chu kỳ sạc để không gây phiền" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <ComboBox x:Name="ThresholdComboBox"
+                                              Width="78"
+                                              Margin="0,0,12,0"
+                                              SelectionChanged="SettingCombo_SelectionChanged">
+                                        <ComboBoxItem Content="10%" Tag="10"/>
+                                        <ComboBoxItem Content="15%" Tag="15"/>
+                                        <ComboBoxItem Content="20%" Tag="20"/>
+                                        <ComboBoxItem Content="25%" Tag="25"/>
+                                        <ComboBoxItem Content="30%" Tag="30"/>
+                                    </ComboBox>
+                                    <CheckBox x:Name="LowBatteryAlertCheckBox"
+                                              Style="{StaticResource ToggleSwitchStyle}"
+                                              Click="SettingControl_Changed"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Separator Background="{StaticResource CardBorderBrush}" Margin="0,0,0,14"/>
+
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Chu kỳ quét dự phòng" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="App tự cập nhật tức thì khi có thiết bị cắm/rút; chu kỳ dài hơn sẽ càng nhẹ máy" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <ComboBox x:Name="IntervalComboBox"
+                                          Width="110"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="SettingCombo_SelectionChanged">
+                                    <ComboBoxItem Content="1 phút" Tag="60"/>
+                                    <ComboBoxItem Content="3 phút" Tag="180"/>
+                                    <ComboBoxItem Content="5 phút" Tag="300"/>
+                                    <ComboBoxItem Content="10 phút" Tag="600"/>
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Group 3: Windows 11 Taskbar Guide -->
+                    <Border Background="#0F1D33"
+                            BorderBrush="#1E3A5F"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="18,14">
+                        <Grid>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,140,0">
+                                <TextBlock Text="Mẹo ghim cố định trên Taskbar Windows 11" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Text="Kéo các icon pin của BatteryH từ mũi tên ^ ra thanh Taskbar để chúng luôn hiện cạnh Wi-Fi &amp; Volume. Đóng cửa sổ này sẽ thu gọn app chạy ngầm siêu nhẹ."
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0"/>
+                            </StackPanel>
+                            <Button Content="Mở Taskbar Settings"
+                                    Style="{StaticResource ModernButtonStyle}"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Click="TaskbarSettingsButton_Click"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>

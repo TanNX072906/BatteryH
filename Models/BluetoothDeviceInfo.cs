@@ -32,6 +32,7 @@ public sealed class BluetoothDeviceInfo : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(CategoryDisplay));
                 OnPropertyChanged(nameof(CategoryGlyph));
+                OnPropertyChanged(nameof(CategoryAccentHex));
             }
         }
     }
@@ -82,6 +83,15 @@ public sealed class BluetoothDeviceInfo : INotifyPropertyChanged
 
     public string CategoryDisplay => Category.ToDisplayName();
     public string CategoryGlyph => Category.ToGlyph();
+    public string CategoryAccentHex => Category switch
+    {
+        DeviceCategory.Headphones => "#38BDF8", // Sky Cyan
+        DeviceCategory.Mouse => "#C084FC",      // Violet
+        DeviceCategory.Keyboard => "#FBBF24",   // Amber Gold
+        DeviceCategory.Gamepad => "#FB7185",    // Rose
+        DeviceCategory.Speaker => "#2DD4BF",    // Teal
+        _ => "#94A3B8"
+    };
     public bool HasBatteryInfo => BatteryPercent.HasValue;
     public string BatteryDisplay => BatteryPercent.HasValue ? $"{BatteryPercent.Value}%" : "N/A";
     public string ConnectionStatusDisplay => IsConnected ? "Đang kết nối" : "Ngắt kết nối";
