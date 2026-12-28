@@ -55,12 +55,12 @@
 Truy cập trang [**Releases**](https://github.com/TanNX072906/BatteryH/releases/latest) để tải phiên bản mới nhất:
 
 ### Cách 1: Bộ cài đặt Windows Installer *(Khuyên dùng)*
-1. Tải file **`BatteryH-Setup-1.3.1.exe`**.
+1. Tải file **`BatteryH-Setup-1.3.2.exe`**.
 2. Chạy file cài đặt *(không yêu cầu quyền Administrator, đã tích hợp sẵn .NET 8 Runtime; tự động phát hiện và gỡ phiên bản cũ trước khi cài bản mới mà vẫn giữ nguyên cấu hình thiết bị)*.
 3. Tích chọn **Tự khởi động cùng Windows** nếu muốn app chạy tự động khi mở máy.
 
 ### Cách 2: Bản Portable (Không cần cài đặt)
-1. Tải file **`BatteryH-1.3.1-win-x64-portable.zip`**.
+1. Tải file **`BatteryH-1.3.2-win-x64-portable.zip`**.
 2. Giải nén ra bất kỳ thư mục nào và chạy trực tiếp **`BatteryH.exe`**.
 
 > **Lưu ý Windows SmartScreen:** Vì đây là dự án mã nguồn mở chưa mua chứng chỉ số EV trả phí, lần đầu chạy Windows có thể hiện cảnh báo *Windows protected your PC*. Bạn chỉ cần bấm **More info** → **Run anyway**.

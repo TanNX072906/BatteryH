@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
@@ -16,19 +17,22 @@ public sealed class UpdateCheckResult
     public string? InstallerDownloadUrl { get; init; }
     public string? InstallerFileName { get; init; }
     public string? ReleasePageUrl { get; init; }
-    public string? ReleaseNotes { get; init; }
     public string? ErrorMessage { get; init; }
 }
 
 /// <summary>
-/// Checks the latest BatteryH release on GitHub and downloads/runs the Windows Installer
-/// for 1-click in-app upgrades. Uses built-in HttpClient with zero extra dependencies.
+/// Checks the latest BatteryH release on GitHub via the rate-limit-free /releases/latest
+/// HTTP 302 redirect (immune to api.github.com 60 req/hr HTTP 403 limits on shared networks),
+/// with GitHub REST API as fallback. Downloads &amp; launches the installer only when requested by the user.
 /// </summary>
 public sealed class UpdateService
 {
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/TanNX072906/BatteryH/releases/latest";
+    private const string RepoSlug = "TanNX072906/BatteryH";
+    private const string LatestReleaseRedirectUrl = $"https://github.com/{RepoSlug}/releases/latest";
+    private const string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepoSlug}/releases/latest";
 
-    private static readonly HttpClient Http = CreateHttpClient();
+    private static readonly HttpClient NoRedirectHttp = CreateHttpClient(allowAutoRedirect: false);
+    private static readonly HttpClient ApiHttp = CreateHttpClient(allowAutoRedirect: true);
 
     public static Version CurrentVersion
     {
@@ -41,23 +45,106 @@ public sealed class UpdateService
 
     public static string CurrentVersionDisplay => $"v{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateHttpClient(bool allowAutoRedirect)
     {
-        var client = new HttpClient
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = allowAutoRedirect,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        };
+        var client = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(15)
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"BatteryH/{CurrentVersionDisplay}");
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
 
     public async Task<UpdateCheckResult> CheckForUpdateAsync(CancellationToken ct = default)
     {
         var current = CurrentVersion;
+
+        // 1. Primary: Rate-limit-free GitHub /releases/latest 302 redirect (never hits HTTP 403!)
+        var redirectResult = await CheckViaRedirectAsync(current, ct);
+        if (redirectResult.Success)
+        {
+            return redirectResult;
+        }
+
+        // 2. Fallback: GitHub REST API
+        return await CheckViaApiAsync(current, ct);
+    }
+
+    private static async Task<UpdateCheckResult> CheckViaRedirectAsync(Version current, CancellationToken ct)
+    {
         try
         {
-            using var response = await Http.GetAsync(LatestReleaseApiUrl, ct);
+            using var req = new HttpRequestMessage(HttpMethod.Head, LatestReleaseRedirectUrl);
+            using var resp = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+            var location = resp.Headers.Location?.ToString();
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                // Retry with GET if HEAD was rejected
+                using var getResp = await NoRedirectHttp.GetAsync(LatestReleaseRedirectUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                location = getResp.Headers.Location?.ToString();
+            }
+
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                return new UpdateCheckResult { Success = false, CurrentVersion = current, ErrorMessage = "Không nhận được chuyển hướng từ GitHub." };
+            }
+
+            // Expected format: https://github.com/TanNX072906/BatteryH/releases/tag/v1.3.2
+            const string marker = "/releases/tag/";
+            var idx = location.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return new UpdateCheckResult { Success = false, CurrentVersion = current, ErrorMessage = "Không tìm thấy tag phiên bản mới." };
+            }
+
+            var tag = location[(idx + marker.Length)..].Trim().TrimEnd('/');
+            if (!TryParseVersion(tag, out var latest))
+            {
+                return new UpdateCheckResult { Success = false, CurrentVersion = current, ErrorMessage = $"Không đọc được phiên bản ({tag})." };
+            }
+
+            var verStr = $"{latest.Major}.{latest.Minor}.{latest.Build}";
+            var installerName = $"BatteryH-Setup-{verStr}.exe";
+            var downloadUrl = $"https://github.com/{RepoSlug}/releases/download/{tag}/{installerName}";
+            var releaseUrl = location.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? location
+                : $"https://github.com{location}";
+
+            return new UpdateCheckResult
+            {
+                Success = true,
+                HasUpdate = latest > current,
+                CurrentVersion = current,
+                LatestVersion = latest,
+                LatestTag = tag,
+                InstallerFileName = installerName,
+                InstallerDownloadUrl = downloadUrl,
+                ReleasePageUrl = releaseUrl
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            return new UpdateCheckResult { Success = false, CurrentVersion = current, ErrorMessage = "Hết thời gian kết nối tới GitHub." };
+        }
+        catch (Exception ex)
+        {
+            return new UpdateCheckResult { Success = false, CurrentVersion = current, ErrorMessage = $"Lỗi kết nối: {ex.Message}" };
+        }
+    }
+
+    private static async Task<UpdateCheckResult> CheckViaApiAsync(Version current, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var response = await ApiHttp.SendAsync(req, ct);
             if (!response.IsSuccessStatusCode)
             {
                 return new UpdateCheckResult
@@ -74,7 +161,6 @@ public sealed class UpdateService
 
             var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
             var htmlUrl = root.TryGetProperty("html_url", out var urlProp) ? urlProp.GetString() : null;
-            var body = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() : null;
 
             if (!TryParseVersion(tagName, out var latest))
             {
@@ -116,17 +202,7 @@ public sealed class UpdateService
                 LatestTag = tagName,
                 InstallerDownloadUrl = installerUrl,
                 InstallerFileName = installerName,
-                ReleasePageUrl = htmlUrl,
-                ReleaseNotes = body
-            };
-        }
-        catch (OperationCanceledException)
-        {
-            return new UpdateCheckResult
-            {
-                Success = false,
-                CurrentVersion = current,
-                ErrorMessage = "Hết thời gian kết nối tới GitHub."
+                ReleasePageUrl = htmlUrl
             };
         }
         catch (Exception ex)
@@ -185,8 +261,6 @@ public sealed class UpdateService
 
     public static void LaunchInstallerForUpgrade(string installerPath)
     {
-        // /SILENT runs Inno Setup cleanly with a compact progress bar, triggers our [Code]
-        // auto-uninstall of the existing version, installs the new version, and relaunches BatteryH.
         Process.Start(new ProcessStartInfo
         {
             FileName = installerPath,
