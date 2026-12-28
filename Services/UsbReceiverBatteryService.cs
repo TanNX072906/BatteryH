@@ -28,6 +28,8 @@ public sealed class UsbReceiverBatteryService
     private const ushort VidSony = 0x054C;
     private const ushort VidGameSir = 0x3537;
     private const ushort VidOnMicro = 0x32C2;
+    private const ushort VidFlydigiLegacy = 0x04B4;
+    private const ushort VidFlydigiNew = 0x37D7;
 
     // Common VIDs used by CompX / CX52850 / Beken / Nordic Chinese wireless mice & receivers
     // (VXE, ATK, VGN, MCHOSE, Attack Shark, Zaopin, Darmoshark, Dareu, E-Dra, Ajazz, Delux, Kysona)
@@ -310,7 +312,8 @@ public sealed class UsbReceiverBatteryService
             if (ct.IsCancellationRequested) break;
             if (!TryParseVidPidFromHidPath(path, out var pathVid, out _)) continue;
 
-            var isSupportedVid = pathVid is VidLogitech or VidRazer or VidSteelSeries or VidHyperX1 or VidHyperX2 or VidSony or VidGameSir or VidOnMicro
+            var isSupportedVid = pathVid is VidLogitech or VidRazer or VidSteelSeries or VidHyperX1 or VidHyperX2
+                                     or VidSony or VidGameSir or VidOnMicro or VidFlydigiLegacy or VidFlydigiNew
                                  || CompXCompatibleVids.Contains(pathVid);
             if (!isSupportedVid) continue;
 
@@ -377,6 +380,13 @@ public sealed class UsbReceiverBatteryService
                 {
                     var gs = QueryGameSirDongle(handle, caps, attrs.VendorID, attrs.ProductID, productName);
                     if (gs is not null) readings.Add(gs);
+                    else probedOfflineVidPids.Add(vidPidKey);
+                }
+                // --- 3b. Flydigi Wireless Controller (VID 0x04B4 / 0x37D7, UsagePage 0xFFA0) ---
+                else if (attrs.VendorID is VidFlydigiLegacy or VidFlydigiNew && caps.UsagePage == 0xFFA0 && caps.InputReportByteLength >= 32)
+                {
+                    var fd = QueryFlydigiVendorHid(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (fd is not null) readings.Add(fd);
                     else probedOfflineVidPids.Add(vidPidKey);
                 }
                 // --- 4. CompX / VXE / ATK / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz ---
@@ -558,6 +568,41 @@ public sealed class UsbReceiverBatteryService
         }
 
         return null;
+    }
+
+    private static VendorHidReading? QueryFlydigiVendorHid(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        // Flydigi Vader / Apex / Direwolf vendor HID collection (0xFFA0): 32-byte status frame
+        // Byte 11: high nibble = charging state (0=battery, 1=charging, 2=full), low nibble = level (0..5 -> *20%)
+        var rx = new byte[caps.InputReportByteLength];
+        var n = ReadOverlapped(handle, rx, timeoutMs: 200);
+        if (n < 12) return null;
+
+        var offset = n == 33 ? 1 : 0; // Account for optional leading Report ID byte
+        var batByte = rx[offset + 11];
+        var chgState = (batByte >> 4) & 0x0F;
+        var levelStep = batByte & 0x0F;
+        if (levelStep > 5) return null;
+
+        var pct = Math.Clamp(levelStep * 20, 5, 100);
+        var displayName = string.IsNullOrWhiteSpace(productName) ? "Flydigi Wireless Controller" : productName;
+
+        return new VendorHidReading
+        {
+            Key = $"{vid:X4}_{pid:X4}_FLYDIGI",
+            Vid = vid,
+            Pid = pid,
+            Name = displayName,
+            ProtocolLabel = "USB Receiver (Flydigi)",
+            BatteryPercent = pct,
+            IsConnected = true,
+            IsCharging = chgState == 1
+        };
     }
 
     #endregion
@@ -1299,23 +1344,24 @@ public sealed class UsbReceiverBatteryService
             "wireless", "receiver", "dongle", "2.4g", "2.4 ghz",
             "lightspeed", "unifying", "logi bolt", "hyperspeed", "slipstream",
             "vxe", "atk ", "mchose", "attack shark", "zaopin", "darmoshark",
-            "dareu", "e-dra", "edra", "rapoo", "aula", "royal kludge", "keychron"
+            "dareu", "e-dra", "edra", "rapoo", "aula", "royal kludge", "keychron",
+            "flydigi", "dune fox", "vader", "direwolf", "gamesir", "8bitdo"
         ];
         foreach (var k in keywords)
         {
             if (lower.Contains(k, StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return CompXCompatibleVids.Contains(vid) || vid is VidOnMicro or VidGameSir;
+        return CompXCompatibleVids.Contains(vid) || vid is VidOnMicro or VidGameSir or VidFlydigiLegacy or VidFlydigiNew;
     }
 
     private static DeviceCategory ClassifyUsbDevice(string name, UsbContainerInfo? container, ushort vid = 0)
     {
         if (vid == VidOnMicro) return DeviceCategory.Mouse;
-        if (vid == VidGameSir) return DeviceCategory.Gamepad;
+        if (vid is VidGameSir or VidFlydigiLegacy or VidFlydigiNew) return DeviceCategory.Gamepad;
 
         var lower = name.ToLowerInvariant();
 
-        if (ContainsAny(lower, "controller", "gamepad", "xbox", "dualsense", "dualshock", "flydigi", "gamesir", "8bitdo"))
+        if (ContainsAny(lower, "controller", "gamepad", "xbox", "dualsense", "dualshock", "flydigi", "dune fox", "vader", "direwolf", "gamesir", "8bitdo"))
             return DeviceCategory.Gamepad;
 
         if (ContainsAny(lower, "headset", "headphone", "earbud", "g435", "g733", "g535", "arctis", "cloud ", "hs80", "virtuoso", "barracuda", "blackshark", "mchose v9", "mchose s9", "dareu eh", "edra eh"))
