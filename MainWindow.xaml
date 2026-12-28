@@ -40,7 +40,7 @@
                                    FontSize="18"
                                    FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimaryBrush}"/>
-                        <TextBlock Text="v1.2.1 • Siêu nhẹ"
+                        <TextBlock Text="v1.2.2 • Siêu nhẹ"
                                    FontSize="11"
                                    Foreground="{StaticResource TextMutedBrush}"/>
                     </StackPanel>
@@ -489,25 +489,12 @@
                         <StackPanel>
                             <TextBlock Text="HỆ THỐNG &amp; KHỞI ĐỘNG" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,14"/>
 
-                            <Grid Margin="0,0,0,14">
+                            <Grid>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="Tự khởi động cùng Windows" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
                                     <TextBlock Text="Tự chạy ngầm ở chế độ thu gọn (--minimized) ngay khi mở máy" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox x:Name="StartWithWindowsCheckBox"
-                                          Style="{StaticResource ToggleSwitchStyle}"
-                                          HorizontalAlignment="Right"
-                                          Click="SettingControl_Changed"/>
-                            </Grid>
-
-                            <Separator Background="{StaticResource CardBorderBrush}" Margin="0,0,0,14"/>
-
-                            <Grid>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Giữ icon trên Taskbar khi ngắt kết nối" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="Tắt mục này để tự ẩn icon khi thiết bị tắt nguồn, giữ thanh Taskbar luôn gọn" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
-                                </StackPanel>
-                                <CheckBox x:Name="ShowDisconnectedCheckBox"
                                           Style="{StaticResource ToggleSwitchStyle}"
                                           HorizontalAlignment="Right"
                                           Click="SettingControl_Changed"/>

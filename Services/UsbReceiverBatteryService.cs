@@ -433,12 +433,33 @@ public sealed class UsbReceiverBatteryService
 
             if (rx[0] == 0x0E && rx[1] == 0x20)
             {
-                var pct = rx[8];
-                var isCharging = (rx[9] & 0x80) != 0;
+                int pct;
+                bool isCharging;
+                string protocolLabel;
+
+                if (caps.OutputReportByteLength == 16)
+                {
+                    // 2.4GHz Wireless Dongle mode (e.g. PID 0027, Out=16, In=32):
+                    // rx[8] = battery %, rx[9] bit 7 (0x80) = wireless link active
+                    if ((rx[9] & 0x80) == 0) continue;
+                    pct = rx[8];
+                    isCharging = false;
+                    protocolLabel = "USB 2.4GHz Mouse";
+                }
+                else
+                {
+                    // Direct Wired USB / Charging mode (e.g. PID 0024, Out=32, In=32):
+                    // rx[17] = battery % (rx[8] is a config byte in wired mode, not battery)
+                    if (n < 18) continue;
+                    pct = rx[17];
+                    isCharging = true;
+                    protocolLabel = "USB Có dây";
+                }
+
                 if (pct is >= 1 and <= 100)
                 {
                     var displayName = productName.Equals("2.4G Wireless Receiver", StringComparison.OrdinalIgnoreCase)
-                        ? "2.4G Wireless Mouse (OnMicro)"
+                        ? "Inphic / OnMicro Mouse"
                         : productName;
 
                     return new VendorHidReading
@@ -447,7 +468,7 @@ public sealed class UsbReceiverBatteryService
                         Vid = vid,
                         Pid = pid,
                         Name = displayName,
-                        ProtocolLabel = "USB 2.4GHz Mouse",
+                        ProtocolLabel = protocolLabel,
                         BatteryPercent = pct,
                         IsConnected = true,
                         IsCharging = isCharging

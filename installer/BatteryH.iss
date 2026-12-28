@@ -1,5 +1,5 @@
 #define MyAppName "BatteryH"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "TanNX072906"
 #define MyAppURL "https://github.com/TanNX072906/BatteryH"
 #define MyAppExeName "BatteryH.exe"

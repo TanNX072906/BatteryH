@@ -29,7 +29,6 @@ public partial class MainWindow : Window
         var s = _settingsService.Settings;
 
         StartWithWindowsCheckBox.IsChecked = s.StartWithWindows;
-        ShowDisconnectedCheckBox.IsChecked = s.ShowDisconnectedOnTaskbar;
         LowBatteryAlertCheckBox.IsChecked = s.EnableLowBatteryNotifications;
 
         SelectComboByTag(ThresholdComboBox, s.LowBatteryThreshold);
@@ -61,7 +60,7 @@ public partial class MainWindow : Window
     public void UpdateSummary(IReadOnlyList<BluetoothDeviceInfo> devices)
     {
         var connected = devices.Count(d => d.IsConnected);
-        var onTaskbar = devices.Count(d => d.ShowOnTaskbar && (d.IsConnected || _settingsService.Settings.ShowDisconnectedOnTaskbar));
+        var onTaskbar = devices.Count(d => d.ShowOnTaskbar && d.IsConnected);
 
         NavAllCountText.Text = devices.Count.ToString();
         NavTaskbarCountText.Text = onTaskbar.ToString();
@@ -134,7 +133,7 @@ public partial class MainWindow : Window
 
         if (NavTaskbarRadio.IsChecked == true)
         {
-            filtered = filtered.Where(d => d.ShowOnTaskbar);
+            filtered = filtered.Where(d => d.ShowOnTaskbar && d.IsConnected);
         }
 
         if (FilterOnlineRadio.IsChecked == true)
@@ -231,7 +230,7 @@ public partial class MainWindow : Window
 
         var s = _settingsService.Settings;
         _settingsService.SetStartWithWindows(StartWithWindowsCheckBox.IsChecked == true);
-        s.ShowDisconnectedOnTaskbar = ShowDisconnectedCheckBox.IsChecked == true;
+        s.ShowDisconnectedOnTaskbar = false;
         s.EnableLowBatteryNotifications = LowBatteryAlertCheckBox.IsChecked == true;
 
         _app.ApplySettingsChanged();

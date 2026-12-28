@@ -59,9 +59,9 @@ public sealed class TrayManagerService : IDisposable
         ReplaceIcon(_mainIcon, TrayIconRenderer.CreateMainAppIcon(connectedCount));
         _mainIcon.Text = BuildMainTooltip(devices);
 
-        // Determine which devices should have their own icon on the Taskbar
+        // Only show currently connected devices that are enabled for the Taskbar
         var desiredDevices = devices
-            .Where(d => d.ShowOnTaskbar && (d.IsConnected || settings.ShowDisconnectedOnTaskbar))
+            .Where(d => d.ShowOnTaskbar && d.IsConnected)
             .ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
 
         // Remove icons for devices no longer shown
