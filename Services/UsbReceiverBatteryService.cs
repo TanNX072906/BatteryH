@@ -26,6 +26,8 @@ public sealed class UsbReceiverBatteryService
     private const ushort VidHyperX1 = 0x0951;
     private const ushort VidHyperX2 = 0x03F0;
     private const ushort VidSony = 0x054C;
+    private const ushort VidGameSir = 0x3537;
+    private const ushort VidOnMicro = 0x32C2;
 
     // Common VIDs used by CompX / CX52850 / Beken / Nordic Chinese wireless mice & receivers
     // (VXE, ATK, VGN, MCHOSE, Attack Shark, Zaopin, Darmoshark, Dareu, E-Dra, Ajazz, Delux, Kysona)
@@ -38,8 +40,7 @@ public sealed class UsbReceiverBatteryService
         0x248A, // Maxxter / CompX OEM
         0x258A, // Sino Wealth / Dareu / E-Dra / Ajazz
         0x260D, // Dareu
-        0x1D57, // Beken / Attack Shark
-        0x32C2  // OEM 2.4GHz wireless receivers
+        0x1D57  // Beken / Attack Shark
     ];
 
     // HID++ 2.0 constants
@@ -249,7 +250,7 @@ public sealed class UsbReceiverBatteryService
             var matchingContainer = usbContainers.Values.FirstOrDefault(c =>
                 string.Equals(c.VidPid, vidPid, StringComparison.OrdinalIgnoreCase));
 
-            var category = ClassifyUsbDevice(reading.Name, matchingContainer);
+            var category = ClassifyUsbDevice(reading.Name, matchingContainer, reading.Vid);
             var id = $"USB_{reading.Key}";
             var connLabel = reading.IsCharging ? $"{reading.ProtocolLabel} • Đang sạc" : reading.ProtocolLabel;
 
@@ -273,7 +274,7 @@ public sealed class UsbReceiverBatteryService
                 continue;
 
             var name = container.Name ?? $"USB Receiver ({container.VidPid})";
-            var category = ClassifyUsbDevice(name, container);
+            var category = ClassifyUsbDevice(name, container, container.Vid);
             var id = $"USB_{container.Vid:X4}_{container.Pid:X4}";
 
             results.Add(new BluetoothDeviceInfo
@@ -303,7 +304,7 @@ public sealed class UsbReceiverBatteryService
             if (ct.IsCancellationRequested) break;
             if (!TryParseVidPidFromHidPath(path, out var pathVid, out _)) continue;
 
-            var isSupportedVid = pathVid is VidLogitech or VidRazer or VidSteelSeries or VidHyperX1 or VidHyperX2 or VidSony
+            var isSupportedVid = pathVid is VidLogitech or VidRazer or VidSteelSeries or VidHyperX1 or VidHyperX2 or VidSony or VidGameSir or VidOnMicro
                                  || CompXCompatibleVids.Contains(pathVid);
             if (!isSupportedVid) continue;
 
@@ -353,7 +354,19 @@ public sealed class UsbReceiverBatteryService
                         QueryLogitechHidpp(handle, caps, attrs.VendorID, attrs.ProductID, productName, readings, ct);
                     }
                 }
-                // --- 2. CompX / VXE / ATK / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz ---
+                // --- 2. OnMicro / Inphic 2.4GHz Mouse Receiver (VID 0x32C2, UsagePage 0xFF0F, cmd 0E 20) ---
+                else if (attrs.VendorID == VidOnMicro && caps.UsagePage == 0xFF0F && caps.OutputReportByteLength >= 16 && caps.InputReportByteLength >= 16)
+                {
+                    var onmicro = QueryOnMicroMouse(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (onmicro is not null) readings.Add(onmicro);
+                }
+                // --- 3. GameSir Wireless Gamepad Dongle (VID 0x3537, UsagePage 0xFF7A, 65-byte cmd 00 01 01) ---
+                else if (attrs.VendorID == VidGameSir && caps.UsagePage == 0xFF7A && caps.OutputReportByteLength >= 65 && caps.InputReportByteLength >= 65)
+                {
+                    var gs = QueryGameSirDongle(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (gs is not null) readings.Add(gs);
+                }
+                // --- 4. CompX / VXE / ATK / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz ---
                 else if (CompXCompatibleVids.Contains(attrs.VendorID) && caps.UsagePage >= 0xFF00)
                 {
                     var compx = QueryCompXDevice(handle, caps, attrs.VendorID, attrs.ProductID, productName);
@@ -395,6 +408,107 @@ public sealed class UsbReceiverBatteryService
             .Select(g => g.OrderByDescending(x => x.BatteryPercent.HasValue).First())
             .ToList();
     }
+
+    #region OnMicro / Inphic (VID 0x32C2) & GameSir (VID 0x3537)
+
+    private static VendorHidReading? QueryOnMicroMouse(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        var tx = new byte[caps.OutputReportByteLength];
+        tx[0] = 0x0E;
+        tx[1] = 0x20;
+
+        if (!WriteOverlapped(handle, tx, timeoutMs: 120)) return null;
+
+        var rx = new byte[caps.InputReportByteLength];
+        var deadline = Environment.TickCount64 + 180;
+        while (Environment.TickCount64 < deadline)
+        {
+            var n = ReadOverlapped(handle, rx, (uint)Math.Max(15, deadline - Environment.TickCount64));
+            if (n < 10) break;
+
+            if (rx[0] == 0x0E && rx[1] == 0x20)
+            {
+                var pct = rx[8];
+                var isCharging = (rx[9] & 0x80) != 0;
+                if (pct is >= 1 and <= 100)
+                {
+                    var displayName = productName.Equals("2.4G Wireless Receiver", StringComparison.OrdinalIgnoreCase)
+                        ? "2.4G Wireless Mouse (OnMicro)"
+                        : productName;
+
+                    return new VendorHidReading
+                    {
+                        Key = $"{vid:X4}_{pid:X4}_ONMICRO",
+                        Vid = vid,
+                        Pid = pid,
+                        Name = displayName,
+                        ProtocolLabel = "USB 2.4GHz Mouse",
+                        BatteryPercent = pct,
+                        IsConnected = true,
+                        IsCharging = isCharging
+                    };
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static VendorHidReading? QueryGameSirDongle(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        var tx = new byte[caps.OutputReportByteLength];
+        tx[0] = 0x00;
+        tx[1] = 0x01;
+        tx[2] = 0x01;
+
+        if (!WriteOverlapped(handle, tx, timeoutMs: 120)) return null;
+
+        var rx = new byte[caps.InputReportByteLength];
+        var deadline = Environment.TickCount64 + 250;
+        while (Environment.TickCount64 < deadline)
+        {
+            var n = ReadOverlapped(handle, rx, (uint)Math.Max(15, deadline - Environment.TickCount64));
+            if (n < 20) break;
+
+            if (rx[0] == 0x00 && rx[1] == 0x01)
+            {
+                var rawBat = rx[19];
+                var isCharging = rawBat == 0xFF;
+                int? pct = rawBat <= 100 ? rawBat : null;
+
+                var displayName = string.IsNullOrWhiteSpace(productName)
+                                  || productName.Contains("XBOX 360", StringComparison.OrdinalIgnoreCase)
+                    ? "GameSir Wireless Controller"
+                    : productName;
+
+                return new VendorHidReading
+                {
+                    Key = $"{vid:X4}_{pid:X4}_GAMESIR",
+                    Vid = vid,
+                    Pid = pid,
+                    Name = displayName,
+                    ProtocolLabel = "USB Receiver (GameSir)",
+                    BatteryPercent = pct,
+                    IsConnected = true,
+                    IsCharging = isCharging
+                };
+            }
+        }
+
+        return null;
+    }
+
+    #endregion
 
     #region CompX / VXE / ATK / MCHOSE / Attack Shark / Dareu / E-Dra / Zaopin / Darmoshark
 
@@ -1139,11 +1253,14 @@ public sealed class UsbReceiverBatteryService
         {
             if (lower.Contains(k, StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return CompXCompatibleVids.Contains(vid);
+        return CompXCompatibleVids.Contains(vid) || vid is VidOnMicro or VidGameSir;
     }
 
-    private static DeviceCategory ClassifyUsbDevice(string name, UsbContainerInfo? container)
+    private static DeviceCategory ClassifyUsbDevice(string name, UsbContainerInfo? container, ushort vid = 0)
     {
+        if (vid == VidOnMicro) return DeviceCategory.Mouse;
+        if (vid == VidGameSir) return DeviceCategory.Gamepad;
+
         var lower = name.ToLowerInvariant();
 
         if (ContainsAny(lower, "controller", "gamepad", "xbox", "dualsense", "dualshock", "flydigi", "gamesir", "8bitdo"))

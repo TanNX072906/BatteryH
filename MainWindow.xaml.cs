@@ -153,6 +153,10 @@ public partial class MainWindow : Window
         {
             filtered = filtered.Where(d => d.Category == DeviceCategory.Keyboard);
         }
+        else if (FilterGamepadRadio.IsChecked == true)
+        {
+            filtered = filtered.Where(d => d.Category == DeviceCategory.Gamepad);
+        }
 
         var query = SearchTextBox?.Text?.Trim();
         if (!string.IsNullOrWhiteSpace(query))
