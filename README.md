@@ -27,8 +27,9 @@
 - **Tiết kiệm tài nguyên cho chạy ngầm 24/7:**
   - Viết thuần **C# / .NET 8 + WPF + Win32/WinRT** (không dùng Electron hay WebView).
   - Kiến trúc **Event-driven** (`WM_DEVICECHANGE` + chu kỳ quét mặc định 3 phút), giải phóng tài nguyên GDI an toàn, đóng cửa sổ sẽ thu gọn xuống khay hệ thống.
-- **Cảnh báo pin yếu & Tự khởi động:**
+- **Cảnh báo pin yếu, Kiểm tra cập nhật & Tự khởi động:**
   - Thông báo khi pin xuống dưới ngưỡng tùy chỉnh (10%–30%), chỉ báo 1 lần mỗi chu kỳ sạc để tránh spam.
+  - Tự kiểm tra phiên bản mới từ GitHub Releases và hiện nút **Cập nhật ngay** (không tự động tải/cài khi chưa bấm).
   - Hỗ trợ bật/tắt **Tự khởi động cùng Windows** ở chế độ ẩn (`--minimized`).
 
 ---
@@ -54,12 +55,12 @@
 Truy cập trang [**Releases**](https://github.com/TanNX072906/BatteryH/releases/latest) để tải phiên bản mới nhất:
 
 ### Cách 1: Bộ cài đặt Windows Installer *(Khuyên dùng)*
-1. Tải file **`BatteryH-Setup-1.2.3.exe`**.
+1. Tải file **`BatteryH-Setup-1.3.0.exe`**.
 2. Chạy file cài đặt *(không yêu cầu quyền Administrator, đã tích hợp sẵn .NET 8 Runtime; tự động phát hiện và gỡ phiên bản cũ trước khi cài bản mới mà vẫn giữ nguyên cấu hình thiết bị)*.
 3. Tích chọn **Tự khởi động cùng Windows** nếu muốn app chạy tự động khi mở máy.
 
 ### Cách 2: Bản Portable (Không cần cài đặt)
-1. Tải file **`BatteryH-1.2.3-win-x64-portable.zip`**.
+1. Tải file **`BatteryH-1.3.0-win-x64-portable.zip`**.
 2. Giải nén ra bất kỳ thư mục nào và chạy trực tiếp **`BatteryH.exe`**.
 
 > **Lưu ý Windows SmartScreen:** Vì đây là dự án mã nguồn mở chưa mua chứng chỉ số EV trả phí, lần đầu chạy Windows có thể hiện cảnh báo *Windows protected your PC*. Bạn chỉ cần bấm **More info** → **Run anyway**.

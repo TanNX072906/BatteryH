@@ -40,7 +40,8 @@
                                    FontSize="18"
                                    FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimaryBrush}"/>
-                        <TextBlock Text="v1.2.3 • Siêu nhẹ"
+                        <TextBlock x:Name="SidebarVersionText"
+                                   Text="v1.3.0 • Siêu nhẹ"
                                    FontSize="11"
                                    Foreground="{StaticResource TextMutedBrush}"/>
                     </StackPanel>
@@ -129,11 +130,65 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
+                <!-- Update Available Banner (shown ONLY when a newer GitHub Release exists; never auto-updates) -->
+                <Border x:Name="UpdateBannerBorder"
+                        Grid.Row="0"
+                        Background="#0C2D48"
+                        BorderBrush="#38BDF8"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="14,10"
+                        Margin="0,0,0,14"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="UpdateBannerTitleText"
+                                       Text="Đã có bản cập nhật mới"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="UpdateBannerSubtitleText"
+                                       Text="Nhấn Cập nhật ngay để tải và cài đặt phiên bản mới nhất"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource AccentHoverBrush}"
+                                       Margin="0,2,0,0"/>
+                            <ProgressBar x:Name="UpdateBannerProgressBar"
+                                         Height="4"
+                                         Minimum="0" Maximum="100"
+                                         Margin="0,6,0,0"
+                                         Background="#1E293B"
+                                         Foreground="#38BDF8"
+                                         BorderThickness="0"
+                                         Visibility="Collapsed"/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="UpdateBannerNotesButton"
+                                    Content="Chi tiết"
+                                    Style="{StaticResource ModernButtonStyle}"
+                                    Padding="10,6"
+                                    Margin="0,0,8,0"
+                                    Click="OpenReleaseNotesButton_Click"/>
+                            <Button x:Name="UpdateBannerInstallButton"
+                                    Content="Cập nhật ngay"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Padding="12,6"
+                                    Click="InstallUpdateButton_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
                 <!-- Page Header -->
-                <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                <StackPanel Grid.Row="1" Margin="0,0,0,16">
                     <TextBlock x:Name="PageTitleText"
                                Text="Tất cả thiết bị không dây"
                                FontSize="20"
@@ -147,7 +202,7 @@
                 </StackPanel>
 
                 <!-- KPI Status Strip (3 Cards) -->
-                <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,16">
+                <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,16">
                     <!-- KPI 1: Connected -->
                     <Border Background="{StaticResource CardBackgroundBrush}"
                             BorderBrush="{StaticResource CardBorderBrush}"
@@ -198,7 +253,7 @@
                 </UniformGrid>
 
                 <!-- Search & Quick Filter Bar -->
-                <Grid Grid.Row="2" Margin="0,0,0,12">
+                <Grid Grid.Row="3" Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
@@ -263,7 +318,7 @@
                 </Grid>
 
                 <!-- Device Cards List -->
-                <Grid Grid.Row="3">
+                <Grid Grid.Row="4">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
                         <ItemsControl x:Name="DevicesItemsControl">
                             <ItemsControl.ItemTemplate>
@@ -555,7 +610,52 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Group 3: Windows 11 Taskbar Guide -->
+                    <!-- Group 3: Software Update (Manual button only, never auto-updates) -->
+                    <Border Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="18,16"
+                            Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="CẬP NHẬT PHẦN MỀM" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,14"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Name="SettingsVersionText" Text="Phiên bản hiện tại: v1.3.0" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock x:Name="SettingsUpdateStatusText" Text="Kiểm tra phiên bản mới nhất từ GitHub Releases (chỉ tải khi bạn nhấn cập nhật)" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    <ProgressBar x:Name="SettingsUpdateProgressBar"
+                                                 Height="5"
+                                                 Minimum="0" Maximum="100"
+                                                 Margin="0,8,0,0"
+                                                 Background="#1E293B"
+                                                 Foreground="#38BDF8"
+                                                 BorderThickness="0"
+                                                 Visibility="Collapsed"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="CheckUpdateButton"
+                                            Content="Kiểm tra cập nhật"
+                                            Style="{StaticResource ModernButtonStyle}"
+                                            Click="CheckUpdateButton_Click"/>
+                                    <Button x:Name="SettingsInstallUpdateButton"
+                                            Content="Cập nhật ngay"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Margin="8,0,0,0"
+                                            Visibility="Collapsed"
+                                            Click="InstallUpdateButton_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Group 4: Windows 11 Taskbar Guide -->
                     <Border Background="#0F1D33"
                             BorderBrush="#1E3A5F"
                             BorderThickness="1"

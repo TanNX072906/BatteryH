@@ -18,14 +18,17 @@ public partial class App : System.Windows.Application
     private BluetoothBatteryService _batteryService = null!;
     private UsbReceiverBatteryService _usbReceiverService = null!;
     private GamepadBatteryService _gamepadService = null!;
+    private UpdateService _updateService = null!;
     private TrayManagerService _trayManager = null!;
     private DeviceChangeListener _deviceChangeListener = null!;
 
     private DispatcherTimer _pollTimer = null!;
     private DispatcherTimer _debounceTimer = null!;
+    private DispatcherTimer _updateCheckTimer = null!;
 
     private MainWindow? _mainWindow;
     private List<BluetoothDeviceInfo> _currentDevices = [];
+    private UpdateCheckResult? _latestUpdateResult;
     private int _isRefreshing;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -64,6 +67,7 @@ public partial class App : System.Windows.Application
         _batteryService = new BluetoothBatteryService();
         _usbReceiverService = new UsbReceiverBatteryService();
         _gamepadService = new GamepadBatteryService();
+        _updateService = new UpdateService();
 
         _trayManager = new TrayManagerService(
             _settingsService,
@@ -86,6 +90,11 @@ public partial class App : System.Windows.Application
         _pollTimer.Tick += (_, _) => _ = RefreshDevicesAsync(forceUncachedBle: false);
         _pollTimer.Start();
 
+        // Check GitHub release version once every 24 hours (check only, NEVER auto-download/install)
+        _updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(24) };
+        _updateCheckTimer.Tick += (_, _) => _ = CheckForUpdateAsync();
+        _updateCheckTimer.Start();
+
         _deviceChangeListener = new DeviceChangeListener(
             onDeviceChanged: () => Dispatcher.BeginInvoke(ScheduleDebouncedRefresh),
             onThemeChanged: () => Dispatcher.BeginInvoke(() => _trayManager.UpdateDevices(_currentDevices)));
@@ -99,6 +108,28 @@ public partial class App : System.Windows.Application
         }
 
         _ = RefreshDevicesAsync(forceUncachedBle: false);
+        _ = DelayedStartupUpdateCheckAsync();
+    }
+
+    private async Task DelayedStartupUpdateCheckAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        await CheckForUpdateAsync();
+    }
+
+    public async Task<UpdateCheckResult> CheckForUpdateAsync()
+    {
+        var result = await _updateService.CheckForUpdateAsync();
+        _latestUpdateResult = result;
+        _mainWindow?.ApplyUpdateStatus(result);
+        return result;
+    }
+
+    public async Task DownloadAndRunUpdateAsync(UpdateCheckResult update, IProgress<double> progress, CancellationToken ct)
+    {
+        var installerPath = await _updateService.DownloadInstallerAsync(update, progress, ct);
+        UpdateService.LaunchInstallerForUpgrade(installerPath);
+        ExitApplication();
     }
 
     private void StartShowWindowListener(CancellationToken ct)
@@ -257,6 +288,10 @@ public partial class App : System.Windows.Application
         {
             _mainWindow = new MainWindow(this, _settingsService);
             _mainWindow.UpdateDevices(_currentDevices);
+            if (_latestUpdateResult is not null)
+            {
+                _mainWindow.ApplyUpdateStatus(_latestUpdateResult);
+            }
         }
 
         if (!_mainWindow.IsVisible)
@@ -330,6 +365,7 @@ public partial class App : System.Windows.Application
     {
         _pollTimer?.Stop();
         _debounceTimer?.Stop();
+        _updateCheckTimer?.Stop();
         _ipcCts?.Cancel();
         _deviceChangeListener?.Dispose();
         _trayManager?.Dispose();

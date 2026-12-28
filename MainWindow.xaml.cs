@@ -13,6 +13,8 @@ public partial class MainWindow : Window
     private readonly App _app;
     private readonly SettingsService _settingsService;
     private List<BluetoothDeviceInfo> _allDevices = [];
+    private UpdateCheckResult? _currentUpdateResult;
+    private bool _isUpdating;
     private bool _initializingControls = true;
 
     public MainWindow(App app, SettingsService settingsService)
@@ -20,6 +22,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         _app = app;
         _settingsService = settingsService;
+        SidebarVersionText.Text = $"{UpdateService.CurrentVersionDisplay} • Siêu nhẹ";
+        SettingsVersionText.Text = $"Phiên bản hiện tại: {UpdateService.CurrentVersionDisplay}";
         LoadSettingsToUi();
     }
 
@@ -97,6 +101,118 @@ public partial class MainWindow : Window
     {
         RefreshButton.IsEnabled = !isRefreshing;
         RefreshButtonText.Text = isRefreshing ? "Đang quét..." : "Làm mới ngay";
+    }
+
+    public void ApplyUpdateStatus(UpdateCheckResult result)
+    {
+        _currentUpdateResult = result;
+
+        if (!result.Success)
+        {
+            UpdateBannerBorder.Visibility = Visibility.Collapsed;
+            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+            SettingsUpdateStatusText.Text = result.ErrorMessage ?? "Không thể kiểm tra cập nhật.";
+            return;
+        }
+
+        if (result.HasUpdate && result.LatestVersion is not null)
+        {
+            var latestStr = $"v{result.LatestVersion.Major}.{result.LatestVersion.Minor}.{result.LatestVersion.Build}";
+            UpdateBannerTitleText.Text = $"Đã có phiên bản mới {latestStr} (hiện tại {UpdateService.CurrentVersionDisplay})";
+            UpdateBannerSubtitleText.Text = "Nhấn Cập nhật ngay để tải bộ cài đặt và nâng cấp (giữ nguyên cài đặt của bạn)";
+            UpdateBannerBorder.Visibility = Visibility.Visible;
+
+            SettingsUpdateStatusText.Text = $"Có bản cập nhật mới {latestStr} trên GitHub Releases.";
+            SettingsInstallUpdateButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpdateBannerBorder.Visibility = Visibility.Collapsed;
+            SettingsInstallUpdateButton.Visibility = Visibility.Collapsed;
+            SettingsUpdateStatusText.Text = $"Bạn đang dùng phiên bản mới nhất ({UpdateService.CurrentVersionDisplay}).";
+        }
+    }
+
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdating) return;
+        CheckUpdateButton.IsEnabled = false;
+        CheckUpdateButton.Content = "Đang kiểm tra...";
+        SettingsUpdateStatusText.Text = "Đang kiểm tra phiên bản mới nhất trên GitHub...";
+
+        try
+        {
+            var result = await _app.CheckForUpdateAsync();
+            ApplyUpdateStatus(result);
+        }
+        finally
+        {
+            CheckUpdateButton.IsEnabled = true;
+            CheckUpdateButton.Content = "Kiểm tra cập nhật";
+        }
+    }
+
+    private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdating || _currentUpdateResult is not { HasUpdate: true } update) return;
+
+        // If installer asset is missing for any reason, open the GitHub Release page instead
+        if (string.IsNullOrWhiteSpace(update.InstallerDownloadUrl))
+        {
+            OpenReleaseNotesButton_Click(sender, e);
+            return;
+        }
+
+        _isUpdating = true;
+        UpdateBannerInstallButton.IsEnabled = false;
+        SettingsInstallUpdateButton.IsEnabled = false;
+        CheckUpdateButton.IsEnabled = false;
+        UpdateBannerProgressBar.Visibility = Visibility.Visible;
+        SettingsUpdateProgressBar.Visibility = Visibility.Visible;
+
+        var progress = new Progress<double>(pct =>
+        {
+            UpdateBannerProgressBar.Value = pct;
+            SettingsUpdateProgressBar.Value = pct;
+            var label = $"Đang tải... {pct:0}%";
+            UpdateBannerInstallButton.Content = label;
+            SettingsInstallUpdateButton.Content = label;
+            UpdateBannerSubtitleText.Text = $"Đang tải bản cập nhật {update.LatestTag} ({pct:0}%)...";
+            SettingsUpdateStatusText.Text = $"Đang tải bản cập nhật {update.LatestTag} ({pct:0}%)...";
+        });
+
+        try
+        {
+            await _app.DownloadAndRunUpdateAsync(update, progress, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _isUpdating = false;
+            UpdateBannerInstallButton.IsEnabled = true;
+            SettingsInstallUpdateButton.IsEnabled = true;
+            CheckUpdateButton.IsEnabled = true;
+            UpdateBannerInstallButton.Content = "Cập nhật ngay";
+            SettingsInstallUpdateButton.Content = "Cập nhật ngay";
+            UpdateBannerProgressBar.Visibility = Visibility.Collapsed;
+            SettingsUpdateProgressBar.Visibility = Visibility.Collapsed;
+
+            var msg = $"Tải bản cập nhật thất bại: {ex.Message}";
+            UpdateBannerSubtitleText.Text = msg;
+            SettingsUpdateStatusText.Text = msg;
+        }
+    }
+
+    private void OpenReleaseNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var url = _currentUpdateResult?.ReleasePageUrl ?? "https://github.com/TanNX072906/BatteryH/releases/latest";
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell open error
+        }
     }
 
     private void Navigation_Changed(object sender, RoutedEventArgs e)
