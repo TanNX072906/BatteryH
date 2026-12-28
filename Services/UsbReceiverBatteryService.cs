@@ -236,7 +236,7 @@ public sealed class UsbReceiverBatteryService
     private List<BluetoothDeviceInfo> QueryUsbReceiversSync(AppSettings settings, CancellationToken ct)
     {
         var usbContainers = ScanPresentUsbWirelessContainers();
-        var vendorReadings = QueryAllVendorHidDevices(ct);
+        var (vendorReadings, probedOfflineVidPids) = QueryAllVendorHidDevices(ct);
         var results = new List<BluetoothDeviceInfo>();
         var now = DateTime.Now;
         var matchedVidPids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -252,7 +252,9 @@ public sealed class UsbReceiverBatteryService
 
             var category = ClassifyUsbDevice(reading.Name, matchingContainer, reading.Vid);
             var id = $"USB_{reading.Key}";
-            var connLabel = reading.IsCharging ? $"{reading.ProtocolLabel} • Đang sạc" : reading.ProtocolLabel;
+            var connLabel = reading.IsConnected && reading.IsCharging
+                ? $"{reading.ProtocolLabel} • Đang sạc"
+                : reading.ProtocolLabel;
 
             results.Add(new BluetoothDeviceInfo
             {
@@ -276,6 +278,9 @@ public sealed class UsbReceiverBatteryService
             var name = container.Name ?? $"USB Receiver ({container.VidPid})";
             var category = ClassifyUsbDevice(name, container, container.Vid);
             var id = $"USB_{container.Vid:X4}_{container.Pid:X4}";
+            // If we actively probed this dongle's vendor protocol and the peripheral did not respond,
+            // the dongle is plugged in but the wireless device itself is powered off / disconnected.
+            var isConnected = !probedOfflineVidPids.Contains(container.VidPid);
 
             results.Add(new BluetoothDeviceInfo
             {
@@ -283,7 +288,7 @@ public sealed class UsbReceiverBatteryService
                 Name = name,
                 Category = category,
                 BatteryPercent = null,
-                IsConnected = true,
+                IsConnected = isConnected,
                 ConnectionType = "USB 2.4GHz Receiver",
                 LastUpdated = now,
                 ShowOnTaskbar = settings.ShouldShowOnTaskbar(id, category)
@@ -293,9 +298,10 @@ public sealed class UsbReceiverBatteryService
         return results;
     }
 
-    private List<VendorHidReading> QueryAllVendorHidDevices(CancellationToken ct)
+    private (List<VendorHidReading> Readings, HashSet<string> ProbedOfflineVidPids) QueryAllVendorHidDevices(CancellationToken ct)
     {
         var readings = new List<VendorHidReading>();
+        var probedOfflineVidPids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hidPaths = EnumerateHidDevicePaths();
         var queriedCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -341,6 +347,8 @@ public sealed class UsbReceiverBatteryService
 
                 var productName = GetProductString(handle) ?? $"USB Device ({attrs.VendorID:X4}:{attrs.ProductID:X4})";
 
+                var vidPidKey = $"{attrs.VendorID:X4}:{attrs.ProductID:X4}";
+
                 // --- 1. Logitech (HID++ 2.0 & G435 0ADF) ---
                 if (attrs.VendorID == VidLogitech)
                 {
@@ -348,10 +356,13 @@ public sealed class UsbReceiverBatteryService
                     {
                         var g435 = QueryLogitechG435Crc64(handle, attrs.VendorID, attrs.ProductID, productName);
                         if (g435 is not null) readings.Add(g435);
+                        else probedOfflineVidPids.Add(vidPidKey);
                     }
                     else if (caps.UsagePage is 0xFF00 or 0xFF43 && caps.OutputReportByteLength >= 7 && caps.InputReportByteLength >= 7)
                     {
+                        var before = readings.Count;
                         QueryLogitechHidpp(handle, caps, attrs.VendorID, attrs.ProductID, productName, readings, ct);
+                        if (readings.Count == before) probedOfflineVidPids.Add(vidPidKey);
                     }
                 }
                 // --- 2. OnMicro / Inphic 2.4GHz Mouse Receiver (VID 0x32C2, UsagePage 0xFF0F, cmd 0E 20) ---
@@ -359,18 +370,21 @@ public sealed class UsbReceiverBatteryService
                 {
                     var onmicro = QueryOnMicroMouse(handle, caps, attrs.VendorID, attrs.ProductID, productName);
                     if (onmicro is not null) readings.Add(onmicro);
+                    else probedOfflineVidPids.Add(vidPidKey);
                 }
                 // --- 3. GameSir Wireless Gamepad Dongle (VID 0x3537, UsagePage 0xFF7A, 65-byte cmd 00 01 01) ---
                 else if (attrs.VendorID == VidGameSir && caps.UsagePage == 0xFF7A && caps.OutputReportByteLength >= 65 && caps.InputReportByteLength >= 65)
                 {
                     var gs = QueryGameSirDongle(handle, caps, attrs.VendorID, attrs.ProductID, productName);
                     if (gs is not null) readings.Add(gs);
+                    else probedOfflineVidPids.Add(vidPidKey);
                 }
                 // --- 4. CompX / VXE / ATK / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz ---
                 else if (CompXCompatibleVids.Contains(attrs.VendorID) && caps.UsagePage >= 0xFF00)
                 {
                     var compx = QueryCompXDevice(handle, caps, attrs.VendorID, attrs.ProductID, productName);
                     if (compx is not null) readings.Add(compx);
+                    else probedOfflineVidPids.Add(vidPidKey);
                 }
                 // --- 3. Razer Wireless (90-byte Feature Report) ---
                 else if (attrs.VendorID == VidRazer && caps.FeatureReportByteLength >= 90)
@@ -403,10 +417,12 @@ public sealed class UsbReceiverBatteryService
             }
         }
 
-        return readings
+        var deduped = readings
             .GroupBy(r => r.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderByDescending(x => x.BatteryPercent.HasValue).First())
             .ToList();
+
+        return (deduped, probedOfflineVidPids);
     }
 
     #region OnMicro / Inphic (VID 0x32C2) & GameSir (VID 0x3537)
@@ -433,45 +449,59 @@ public sealed class UsbReceiverBatteryService
 
             if (rx[0] == 0x0E && rx[1] == 0x20)
             {
-                int pct;
-                bool isCharging;
-                string protocolLabel;
+                var displayName = productName.Equals("2.4G Wireless Receiver", StringComparison.OrdinalIgnoreCase)
+                    ? "Inphic / OnMicro Mouse"
+                    : productName;
 
                 if (caps.OutputReportByteLength == 16)
                 {
                     // 2.4GHz Wireless Dongle mode (e.g. PID 0027, Out=16, In=32):
                     // rx[8] = battery %, rx[9] bit 7 (0x80) = wireless link active
-                    if ((rx[9] & 0x80) == 0) continue;
-                    pct = rx[8];
-                    isCharging = false;
-                    protocolLabel = "USB 2.4GHz Mouse";
-                }
-                else
-                {
-                    // Direct Wired USB / Charging mode (e.g. PID 0024, Out=32, In=32):
-                    // rx[17] = battery % (rx[8] is a config byte in wired mode, not battery)
-                    if (n < 18) continue;
-                    pct = rx[17];
-                    isCharging = true;
-                    protocolLabel = "USB Có dây";
-                }
+                    var isLinkActive = (rx[9] & 0x80) != 0;
+                    if (!isLinkActive)
+                    {
+                        return new VendorHidReading
+                        {
+                            Key = $"{vid:X4}_{pid:X4}_ONMICRO",
+                            Vid = vid,
+                            Pid = pid,
+                            Name = displayName,
+                            ProtocolLabel = "USB 2.4GHz Mouse",
+                            BatteryPercent = null,
+                            IsConnected = false,
+                            IsCharging = false
+                        };
+                    }
 
-                if (pct is >= 1 and <= 100)
-                {
-                    var displayName = productName.Equals("2.4G Wireless Receiver", StringComparison.OrdinalIgnoreCase)
-                        ? "Inphic / OnMicro Mouse"
-                        : productName;
-
+                    var pct = rx[8];
                     return new VendorHidReading
                     {
                         Key = $"{vid:X4}_{pid:X4}_ONMICRO",
                         Vid = vid,
                         Pid = pid,
                         Name = displayName,
-                        ProtocolLabel = protocolLabel,
-                        BatteryPercent = pct,
+                        ProtocolLabel = "USB 2.4GHz Mouse",
+                        BatteryPercent = pct is >= 1 and <= 100 ? pct : null,
                         IsConnected = true,
-                        IsCharging = isCharging
+                        IsCharging = false
+                    };
+                }
+                else
+                {
+                    // Direct Wired USB / Charging mode (e.g. PID 0024, Out=32, In=32):
+                    // rx[17] = battery % (rx[8] is a config byte in wired mode, not battery)
+                    if (n < 18) continue;
+                    var pct = rx[17];
+                    return new VendorHidReading
+                    {
+                        Key = $"{vid:X4}_{pid:X4}_ONMICRO",
+                        Vid = vid,
+                        Pid = pid,
+                        Name = displayName,
+                        ProtocolLabel = "USB Có dây",
+                        BatteryPercent = pct is >= 1 and <= 100 ? pct : null,
+                        IsConnected = true,
+                        IsCharging = true
                     };
                 }
             }
@@ -505,7 +535,8 @@ public sealed class UsbReceiverBatteryService
             {
                 var rawBat = rx[19];
                 var isCharging = rawBat == 0xFF;
-                int? pct = rawBat <= 100 ? rawBat : null;
+                var isConnected = rawBat is >= 1 and <= 100 || isCharging;
+                int? pct = rawBat is >= 1 and <= 100 ? rawBat : null;
 
                 var displayName = string.IsNullOrWhiteSpace(productName)
                                   || productName.Contains("XBOX 360", StringComparison.OrdinalIgnoreCase)
@@ -520,7 +551,7 @@ public sealed class UsbReceiverBatteryService
                     Name = displayName,
                     ProtocolLabel = "USB Receiver (GameSir)",
                     BatteryPercent = pct,
-                    IsConnected = true,
+                    IsConnected = isConnected,
                     IsCharging = isCharging
                 };
             }
