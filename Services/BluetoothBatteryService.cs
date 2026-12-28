@@ -70,6 +70,8 @@ public sealed class BluetoothBatteryService
         public bool IsBle { get; set; }
         public bool IsClassic { get; set; }
         public HashSet<string> Classes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int MouseNodeCount { get; set; }
+        public int KeyboardNodeCount { get; set; }
         public HashSet<string> InstanceIds { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> HardwareIds { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -209,7 +211,10 @@ public sealed class BluetoothBatteryService
             var devClass = GetStringProperty(devInst, DEVPKEY_Device_Class);
             if (!string.IsNullOrWhiteSpace(devClass))
             {
-                agg.Classes.Add(devClass.Trim());
+                var trimmedClass = devClass.Trim();
+                agg.Classes.Add(trimmedClass);
+                if (trimmedClass.Equals("Mouse", StringComparison.OrdinalIgnoreCase)) agg.MouseNodeCount++;
+                else if (trimmedClass.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) agg.KeyboardNodeCount++;
             }
 
             foreach (var hwId in GetStringListProperty(devInst, DEVPKEY_Device_HardwareIds))
@@ -369,48 +374,89 @@ public sealed class BluetoothBatteryService
     {
         var lower = name.ToLowerInvariant();
 
-        // 1. Check explicit PnP device classes (prioritize Keyboard if device exposes both Keyboard + virtual Mouse macro collection)
-        if (agg.Classes.Contains("XboxComposite")) return DeviceCategory.Gamepad;
-        if (agg.Classes.Contains("Keyboard") && !ContainsAny(lower, "mouse", "trackpad", "trackball")) return DeviceCategory.Keyboard;
-        if (agg.Classes.Contains("Mouse")) return DeviceCategory.Mouse;
-
-        // 2. Name heuristics for Mouse
-        if (ContainsAny(lower, "mouse", "mx master", "mx anywhere", "mx vertical", "mx ergo",
-                "g pro", "g304", "g305", "g502", "g604", "g703", "g903", "viper", "deathadder",
-                "basilisk", "orochi", "magic mouse", "trackpad", "trackball", "m330", "m590", "m650", "m720", "pebble"))
-        {
-            return DeviceCategory.Mouse;
-        }
-
-        // 3. Name heuristics for Keyboard
-        if (ContainsAny(lower, "keyboard", "keychron", "k380", "k480", "k580", "k780", "mx keys",
-                "mx mechanical", "magic keyboard", "hhkb", "nuphy", "akko", "aula", "monsgeek", "numpad"))
-        {
-            return DeviceCategory.Keyboard;
-        }
-
-        // 4. Name heuristics for Gamepad
-        if (ContainsAny(lower, "xbox", "wireless controller", "dualsense", "dualshock", "gamepad",
-                "joy-con", "pro controller", "8bitdo", "gamesir", "flydigi"))
+        // 1. Explicit Gamepad check first
+        if (agg.Classes.Contains("XboxComposite") ||
+            ContainsAny(lower, "xbox", "wireless controller", "dualsense", "dualshock", "gamepad",
+                "joy-con", "pro controller", "8bitdo", "gamesir", "flydigi", "vader ", "apex 4", "direwolf"))
         {
             return DeviceCategory.Gamepad;
         }
 
-        // 5. Name heuristics for Speaker
+        // 2. Explicit Mouse brand/model names BEFORE PnP Keyboard class!
+        //    (Gaming mice like VXE R1 SE+ / RISE+, ATK, MCHOSE, Razer, Attack Shark expose a virtual
+        //     Keyboard HID endpoint for macros, which previously caused false Keyboard detection.)
+        if (ContainsAny(lower,
+                "mouse", "trackpad", "trackball",
+                // VXE / ATK / VGN
+                "vxe", "rise+", "r1 se", "r1 pro", "r1s", "mad r", "dragonfly", "vgn f1",
+                "atk f1", "atk x1", "atk z1", "atk a9", "atk blazing", "atk u2",
+                // MCHOSE mice
+                "mchose a5", "mchose a7", "mchose l7", "mchose m7", "mchose g3", "mchose ax5", "mchose k7",
+                // Attack Shark / Zaopin / Darmoshark / Ajazz / Delux / Incott / Inphic
+                "attack shark", "zaopin", "darmoshark", "aj139", "aj159", "aj179", "aj199",
+                "delux m800", "delux m900", "incott", "inphic", "kysona", "lamzu", "pulsar",
+                "scyrox", "ninjutso", "sora", "wlmouse", "beast x", "finalmouse", "zowie",
+                // Dareu / E-Dra / Rapoo mice
+                "dareu a950", "dareu em", "e-dra em", "edra em", "rapoo vt", "vt9", "vt3", "vt1", "mt750", "mt760",
+                // Logitech / Razer / SteelSeries / Corsair / HyperX / Apple mice
+                "mx master", "mx anywhere", "mx vertical", "mx ergo", "pebble", "lift ",
+                "g pro", "superlight", "g304", "g305", "g502", "g604", "g703", "g903",
+                "m330", "m590", "m650", "m720",
+                "viper", "deathadder", "basilisk", "orochi", "cobra", "naga",
+                "aerox", "rival", "harpoon", "dark core", "katar", "pulsefire", "magic mouse"))
+        {
+            return DeviceCategory.Mouse;
+        }
+
+        // 3. Explicit Keyboard brand/model names BEFORE PnP Mouse class!
+        //    (Custom mechanical keyboards like M71, AULA, MCHOSE, Keychron often expose a virtual Mouse HID endpoint.)
+        if (ContainsAny(lower,
+                "keyboard", "numpad", "keychron", "m71", "xinmeng",
+                // Popular VN custom / budget wireless keyboards
+                "aula f75", "aula f87", "aula f99", "aula s75", "aula win", "aula f65", "aula f108",
+                "mchose g75", "mchose gx87", "mchose k99", "mchose jet", "mchose ace", "mchose mix", "mchose x75", "mchose z75",
+                "dareu ek", "e-dra ek", "edra ek", "akko", "monsgeek", "royal kludge",
+                "rk61", "rk68", "rk75", "rk84", "rk87", "rk96", "rk100", "rkm75",
+                "ajazz ak", "ak820", "ak992", "leobog", "hi75", "hi8", "rainy75", "bridge75",
+                "wobkey", "crush80", "lucky65", "weikav", "nuphy", "lofree", "hhkb", "vgn n75", "vgn s99", "atk68", "atk75",
+                // Global keyboards
+                "k380", "k480", "k580", "k780", "mx keys", "mx mechanical", "magic keyboard",
+                "blackwidow", "huntsman", "deathstalker", "apex pro", "apex 7", "alloy"))
+        {
+            return DeviceCategory.Keyboard;
+        }
+
+        // 4. Explicit Speaker names
         if (ContainsAny(lower, "speaker", "soundbar", "marshall", "jbl flip", "jbl charge", "jbl go",
-                "jbl clip", "jbl pulse", "jbl xtreme", "homepod", "echo ", "soundlink", "megaboom", "wonderboom"))
+                "jbl clip", "jbl pulse", "jbl xtreme", "homepod", "echo ", "soundlink", "megaboom", "wonderboom", "harman"))
         {
             return DeviceCategory.Speaker;
         }
 
-        // 6. Name heuristics for Headphones / Earbuds
+        // 5. Explicit Headphones / Earbuds names
         if (ContainsAny(lower, "airpods", "earpods", "buds", "headphone", "headset", "earphone", "earbud",
                 "wh-1000", "wf-1000", "wh-ch", "linkbuds", "bose qc", "quietcomfort", "nc 700",
                 "momentum", "jabra", "soundcore", "liberty", "space q", "life q", "beats", "powerbeats",
-                "studio pro", "solo", "hyperx", "arctis", "barracuda", "blackshark", "kracken", "kraken",
-                "edifier", "moondrop", "sennheiser", "shokz", "openrun", "freebuds", "enco", "redmi buds"))
+                "studio pro", "solo", "hyperx", "cloud ", "arctis", "barracuda", "blackshark", "kraken",
+                "edifier", "w830", "w820", "wh950", "moondrop", "sennheiser", "shokz", "openrun",
+                "freebuds", "enco", "redmi buds", "mchose v9", "mchose s9", "mchose g9", "mchose x9",
+                "dareu eh", "e-dra eh", "edra eh", "havit", "fuxi", "baseus", "g435", "g535", "g733", "hs80", "virtuoso"))
         {
             return DeviceCategory.Headphones;
+        }
+
+        // 6. PnP Class fallback:
+        var hasMouse = agg.Classes.Contains("Mouse");
+        var hasKeyboard = agg.Classes.Contains("Keyboard");
+
+        if (hasMouse && !hasKeyboard) return DeviceCategory.Mouse;
+        if (hasKeyboard && !hasMouse) return DeviceCategory.Keyboard;
+        if (hasMouse && hasKeyboard)
+        {
+            // Both Mouse & Keyboard HID collections present:
+            // Keyboards typically expose multiple keyboard HID nodes (e.g. standard + media/macro),
+            // whereas gaming mice expose 1 mouse + 1 macro keyboard node.
+            return agg.KeyboardNodeCount > agg.MouseNodeCount ? DeviceCategory.Keyboard : DeviceCategory.Mouse;
         }
 
         // 7. Audio / Media PnP classes or HFP/A2DP Bluetooth services -> default to Headphones

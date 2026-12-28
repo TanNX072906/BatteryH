@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
     private SettingsService _settingsService = null!;
     private BluetoothBatteryService _batteryService = null!;
     private UsbReceiverBatteryService _usbReceiverService = null!;
+    private GamepadBatteryService _gamepadService = null!;
     private TrayManagerService _trayManager = null!;
     private DeviceChangeListener _deviceChangeListener = null!;
 
@@ -62,6 +63,7 @@ public partial class App : System.Windows.Application
         _settingsService = new SettingsService();
         _batteryService = new BluetoothBatteryService();
         _usbReceiverService = new UsbReceiverBatteryService();
+        _gamepadService = new GamepadBatteryService();
 
         _trayManager = new TrayManagerService(
             _settingsService,
@@ -138,12 +140,30 @@ public partial class App : System.Windows.Application
 
             var btTask = _batteryService.QueryDevicesAsync(_settingsService.Settings, forceUncachedBle, cts.Token);
             var usbTask = _usbReceiverService.QueryUsbReceiversAsync(_settingsService.Settings, cts.Token);
+            var gamepadTask = _gamepadService.QueryXInputGamepadsAsync(_settingsService.Settings, cts.Token);
 
             var btDevices = await SafeAwait(btTask);
             var usbDevices = await SafeAwait(usbTask);
+            var xinputGamepads = await SafeAwait(gamepadTask);
+
+            // Merge XInput battery into any connected Bluetooth Xbox/Gamepad entry to avoid duplicates
+            var extraGamepads = new List<BluetoothDeviceInfo>();
+            foreach (var gp in xinputGamepads)
+            {
+                var btGamepad = btDevices.FirstOrDefault(d => d.Category == DeviceCategory.Gamepad && d.IsConnected && !d.HasBatteryInfo);
+                if (btGamepad is not null)
+                {
+                    btGamepad.BatteryPercent = gp.BatteryPercent;
+                }
+                else
+                {
+                    extraGamepads.Add(gp);
+                }
+            }
 
             var combined = btDevices
                 .Concat(usbDevices)
+                .Concat(extraGamepads)
                 .OrderByDescending(d => d.IsConnected)
                 .ThenByDescending(d => d.HasBatteryInfo)
                 .ThenByDescending(d => d.ShowOnTaskbar)

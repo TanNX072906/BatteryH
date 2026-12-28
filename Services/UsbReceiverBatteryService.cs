@@ -6,14 +6,41 @@ using Microsoft.Win32.SafeHandles;
 namespace BatteryH.Services;
 
 /// <summary>
-/// Detects wireless peripherals connected via USB receivers (2.4GHz / Lightspeed / Unifying / Bolt)
-/// and reads battery percentages natively via Win32 HID + Logitech HID++ 2.0.
-/// Uses native overlapped ReadFile/WriteFile + CancelIoEx so it NEVER hangs or leaks handles.
+/// Multi-vendor USB wireless receiver &amp; peripheral battery service.
+/// Supports:
+/// - Logitech HID++ 2.0 (Unifying, Logi Bolt, Lightspeed) + Logitech G435 LIGHTSPEED (046D:0ADF)
+/// - CompX / CX52850 / ATK / VXE / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz / Delux
+/// - Razer Wireless (0x1532) via 90-byte HID Feature Report (Class 0x07, Cmd 0x80/0x84)
+/// - SteelSeries Wireless (0x1038) — Arctis / Nova
+/// - HyperX Wireless (0x0951 / 0x03F0) — Cloud II / Flight
+/// - Sony DualSense / DualShock 4 (0x054C)
+/// - Generic 2.4GHz USB receiver discovery
+/// All HID I/O uses native overlapped Win32 calls + CancelIoEx so it never hangs or leaks handles.
 /// </summary>
 public sealed class UsbReceiverBatteryService
 {
-    private const ushort LogitechVid = 0x046D;
-    private const ushort LogitechG435Pid = 0x0ADF;
+    private const ushort VidLogitech = 0x046D;
+    private const ushort PidLogitechG435 = 0x0ADF;
+    private const ushort VidRazer = 0x1532;
+    private const ushort VidSteelSeries = 0x1038;
+    private const ushort VidHyperX1 = 0x0951;
+    private const ushort VidHyperX2 = 0x03F0;
+    private const ushort VidSony = 0x054C;
+
+    // Common VIDs used by CompX / CX52850 / Beken / Nordic Chinese wireless mice & receivers
+    // (VXE, ATK, VGN, MCHOSE, Attack Shark, Zaopin, Darmoshark, Dareu, E-Dra, Ajazz, Delux, Kysona)
+    private static readonly HashSet<ushort> CompXCompatibleVids =
+    [
+        0x3554, // CompX (VXE, ATK, VGN, MCHOSE, Zaopin, Darmoshark, Dareu, Kysona, Ajazz)
+        0x373B, // ATK / VXE / MCHOSE 1K/4K/8K dongles
+        0x3710, // ATK / VXE newer dongles
+        0x36A7, // MCHOSE
+        0x248A, // Maxxter / CompX OEM
+        0x258A, // Sino Wealth / Dareu / E-Dra / Ajazz
+        0x260D, // Dareu
+        0x1D57, // Beken / Attack Shark
+        0x32C2  // OEM 2.4GHz wireless receivers
+    ];
 
     // HID++ 2.0 constants
     private const byte ReportIdShort = 0x10;
@@ -126,6 +153,12 @@ public sealed class UsbReceiverBatteryService
     [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool HidD_GetProductString(SafeFileHandle hidDeviceObject, [Out] char[] buffer, uint bufferLength);
 
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_SetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, [Out] byte[] reportBuffer, uint reportBufferLength);
+
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr SetupDiGetClassDevsW(in Guid classGuid, string? enumerator, IntPtr hwndParent, uint flags);
 
@@ -170,13 +203,13 @@ public sealed class UsbReceiverBatteryService
 
     #endregion
 
-    private sealed class HidppReading
+    private sealed class VendorHidReading
     {
         public required string Key { get; init; }
         public required ushort Vid { get; init; }
         public required ushort Pid { get; init; }
-        public required byte DeviceIndex { get; init; }
         public required string Name { get; init; }
+        public required string ProtocolLabel { get; init; }
         public int? BatteryPercent { get; set; }
         public bool IsConnected { get; set; }
         public bool IsCharging { get; set; }
@@ -190,6 +223,8 @@ public sealed class UsbReceiverBatteryService
         public ushort Pid { get; set; }
         public string? Name { get; set; }
         public HashSet<string> Classes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int MouseNodeCount { get; set; }
+        public int KeyboardNodeCount { get; set; }
     }
 
     public Task<List<BluetoothDeviceInfo>> QueryUsbReceiversAsync(AppSettings settings, CancellationToken ct = default)
@@ -200,13 +235,13 @@ public sealed class UsbReceiverBatteryService
     private List<BluetoothDeviceInfo> QueryUsbReceiversSync(AppSettings settings, CancellationToken ct)
     {
         var usbContainers = ScanPresentUsbWirelessContainers();
-        var hidppReadings = QueryLogitechHidppDevices(ct);
+        var vendorReadings = QueryAllVendorHidDevices(ct);
         var results = new List<BluetoothDeviceInfo>();
         var now = DateTime.Now;
         var matchedVidPids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Add all Logitech HID++ devices that responded
-        foreach (var reading in hidppReadings)
+        // 1. Add all vendor HID devices that returned valid battery/connection telemetry
+        foreach (var reading in vendorReadings)
         {
             var vidPid = $"{reading.Vid:X4}:{reading.Pid:X4}";
             matchedVidPids.Add(vidPid);
@@ -214,9 +249,9 @@ public sealed class UsbReceiverBatteryService
             var matchingContainer = usbContainers.Values.FirstOrDefault(c =>
                 string.Equals(c.VidPid, vidPid, StringComparison.OrdinalIgnoreCase));
 
-            var category = ClassifyUsbDevice(reading.Name, matchingContainer?.Classes);
-            var id = $"USB_{reading.Vid:X4}_{reading.Pid:X4}_{reading.DeviceIndex:X2}";
-            var connLabel = reading.IsCharging ? "USB Receiver • Đang sạc" : "USB Receiver (HID++)";
+            var category = ClassifyUsbDevice(reading.Name, matchingContainer);
+            var id = $"USB_{reading.Key}";
+            var connLabel = reading.IsCharging ? $"{reading.ProtocolLabel} • Đang sạc" : reading.ProtocolLabel;
 
             results.Add(new BluetoothDeviceInfo
             {
@@ -231,14 +266,14 @@ public sealed class UsbReceiverBatteryService
             });
         }
 
-        // 2. Add other present wireless USB receivers (e.g. generic 2.4GHz dongles or powered-off Lightspeed receivers)
+        // 2. Add other present wireless USB receivers not covered by a vendor battery protocol
         foreach (var container in usbContainers.Values)
         {
             if (string.IsNullOrWhiteSpace(container.VidPid) || matchedVidPids.Contains(container.VidPid))
                 continue;
 
             var name = container.Name ?? $"USB Receiver ({container.VidPid})";
-            var category = ClassifyUsbDevice(name, container.Classes);
+            var category = ClassifyUsbDevice(name, container);
             var id = $"USB_{container.Vid:X4}_{container.Pid:X4}";
 
             results.Add(new BluetoothDeviceInfo
@@ -257,16 +292,20 @@ public sealed class UsbReceiverBatteryService
         return results;
     }
 
-    private List<HidppReading> QueryLogitechHidppDevices(CancellationToken ct)
+    private List<VendorHidReading> QueryAllVendorHidDevices(CancellationToken ct)
     {
-        var readings = new List<HidppReading>();
+        var readings = new List<VendorHidReading>();
         var hidPaths = EnumerateHidDevicePaths();
         var queriedCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var path in hidPaths)
         {
             if (ct.IsCancellationRequested) break;
-            if (!path.Contains("vid_046d", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!TryParseVidPidFromHidPath(path, out var pathVid, out _)) continue;
+
+            var isSupportedVid = pathVid is VidLogitech or VidRazer or VidSteelSeries or VidHyperX1 or VidHyperX2 or VidSony
+                                 || CompXCompatibleVids.Contains(pathVid);
+            if (!isSupportedVid) continue;
 
             try
             {
@@ -282,67 +321,67 @@ public sealed class UsbReceiverBatteryService
                 if (handle.IsInvalid) continue;
 
                 var attrs = new HIDD_ATTRIBUTES { Size = (uint)Marshal.SizeOf<HIDD_ATTRIBUTES>() };
-                if (!HidD_GetAttributes(handle, ref attrs) || attrs.VendorID != LogitechVid)
-                    continue;
+                if (!HidD_GetAttributes(handle, ref attrs)) continue;
 
-                if (!HidD_GetPreparsedData(handle, out var preparsed))
-                    continue;
+                if (!HidD_GetPreparsedData(handle, out var preparsed)) continue;
 
                 HIDP_CAPS caps;
                 try
                 {
-                    if (HidP_GetCaps(preparsed, out caps) <= 0)
-                        continue;
+                    if (HidP_GetCaps(preparsed, out caps) <= 0) continue;
                 }
                 finally
                 {
                     HidD_FreePreparsedData(preparsed);
                 }
 
-                if (caps.UsagePage is not (0xFF00 or 0xFF43))
-                    continue;
+                var collectionKey = $"{attrs.VendorID:X4}:{attrs.ProductID:X4}:{caps.UsagePage:X4}:{caps.Usage:X4}:{caps.OutputReportByteLength}:{caps.FeatureReportByteLength}";
+                if (!queriedCollections.Add(collectionKey)) continue;
 
-                if (caps.OutputReportByteLength < 7 || caps.InputReportByteLength < 7)
-                    continue;
+                var productName = GetProductString(handle) ?? $"USB Device ({attrs.VendorID:X4}:{attrs.ProductID:X4})";
 
-                var productName = GetProductString(handle) ?? $"Logitech ({attrs.ProductID:X4})";
-                var collectionKey = $"{attrs.VendorID:X4}:{attrs.ProductID:X4}:{caps.UsagePage:X4}";
-                if (!queriedCollections.Add(collectionKey))
-                    continue;
-
-                var outReportLen = (int)caps.OutputReportByteLength;
-                var inReportLen = (int)caps.InputReportByteLength;
-
-                // Special handling: Logitech G435 LIGHTSPEED (046D:0ADF, UsagePage 0xFF00, 65-byte CRC64 Holtek bridge)
-                if (attrs.ProductID == LogitechG435Pid && caps.UsagePage == 0xFF00 && outReportLen == 65 && inReportLen == 65)
+                // --- 1. Logitech (HID++ 2.0 & G435 0ADF) ---
+                if (attrs.VendorID == VidLogitech)
                 {
-                    var g435Reading = QueryLogitechG435Crc64(handle, attrs.VendorID, attrs.ProductID, productName);
-                    if (g435Reading is not null)
+                    if (attrs.ProductID == PidLogitechG435 && caps.UsagePage == 0xFF00 && caps.OutputReportByteLength == 65 && caps.InputReportByteLength == 65)
                     {
-                        readings.Add(g435Reading);
+                        var g435 = QueryLogitechG435Crc64(handle, attrs.VendorID, attrs.ProductID, productName);
+                        if (g435 is not null) readings.Add(g435);
                     }
-                    continue;
-                }
-
-                var reportId = outReportLen >= 20 ? ReportIdLong : ReportIdShort;
-
-                // 1. Try direct device index 0xFF (Lightspeed headsets like G435, direct USB devices)
-                var directReading = ProbeHidppDeviceIndex(handle, reportId, outReportLen, inReportLen, attrs.VendorID, attrs.ProductID, 0xFF, productName);
-                if (directReading is not null)
-                {
-                    readings.Add(directReading);
-                    continue;
-                }
-
-                // 2. Probe receiver slots 0x01..0x06 (Unifying / Bolt / Lightspeed multi-device receivers)
-                for (byte slot = 1; slot <= 6; slot++)
-                {
-                    if (ct.IsCancellationRequested) break;
-                    var slotReading = ProbeHidppDeviceIndex(handle, reportId, outReportLen, inReportLen, attrs.VendorID, attrs.ProductID, slot, productName);
-                    if (slotReading is not null)
+                    else if (caps.UsagePage is 0xFF00 or 0xFF43 && caps.OutputReportByteLength >= 7 && caps.InputReportByteLength >= 7)
                     {
-                        readings.Add(slotReading);
+                        QueryLogitechHidpp(handle, caps, attrs.VendorID, attrs.ProductID, productName, readings, ct);
                     }
+                }
+                // --- 2. CompX / VXE / ATK / MCHOSE / Attack Shark / Zaopin / Darmoshark / Dareu / E-Dra / Ajazz ---
+                else if (CompXCompatibleVids.Contains(attrs.VendorID) && caps.UsagePage >= 0xFF00)
+                {
+                    var compx = QueryCompXDevice(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (compx is not null) readings.Add(compx);
+                }
+                // --- 3. Razer Wireless (90-byte Feature Report) ---
+                else if (attrs.VendorID == VidRazer && caps.FeatureReportByteLength >= 90)
+                {
+                    var razer = QueryRazerWireless(handle, caps.FeatureReportByteLength, attrs.VendorID, attrs.ProductID, productName);
+                    if (razer is not null) readings.Add(razer);
+                }
+                // --- 4. SteelSeries Wireless (Arctis / Nova) ---
+                else if (attrs.VendorID == VidSteelSeries && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength >= 32 && caps.InputReportByteLength >= 32)
+                {
+                    var ss = QuerySteelSeriesWireless(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (ss is not null) readings.Add(ss);
+                }
+                // --- 5. HyperX Wireless (Cloud II / Flight) ---
+                else if (attrs.VendorID is VidHyperX1 or VidHyperX2 && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength >= 20 && caps.InputReportByteLength >= 20)
+                {
+                    var hx = QueryHyperXWireless(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (hx is not null) readings.Add(hx);
+                }
+                // --- 6. Sony DualSense / DualShock 4 ---
+                else if (attrs.VendorID == VidSony && attrs.ProductID is 0x0CE6 or 0x0DF2 or 0x05C4 or 0x09CC && caps.UsagePage == 0x0001 && caps.Usage == 0x0005)
+                {
+                    var sony = QuerySonyGamepad(handle, caps, attrs.VendorID, attrs.ProductID, productName);
+                    if (sony is not null) readings.Add(sony);
                 }
             }
             catch
@@ -357,7 +396,353 @@ public sealed class UsbReceiverBatteryService
             .ToList();
     }
 
-    private static HidppReading? ProbeHidppDeviceIndex(
+    #region CompX / VXE / ATK / MCHOSE / Attack Shark / Dareu / E-Dra / Zaopin / Darmoshark
+
+    private static VendorHidReading? QueryCompXDevice(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        var outLen = (int)caps.OutputReportByteLength;
+        var inLen = (int)caps.InputReportByteLength;
+        if (outLen < 17 || inLen < 17) return null;
+
+        // Variant A: Standard CompX 17-byte protocol (UsagePage 0xFF02, Report ID 0x08, Cmd 0x04, Checksum 0x49)
+        if (outLen == 17 || caps.UsagePage == 0xFF02)
+        {
+            var tx = new byte[outLen];
+            tx[0] = 0x08; // Report ID
+            tx[1] = 0x04; // GetBatteryLevel
+            tx[16] = 0x49; // Checksum (0x55 - (0x08 + 0x04)) & 0xFF
+
+            if (WriteOverlapped(handle, tx, timeoutMs: 120))
+            {
+                var rx = new byte[inLen];
+                var deadline = Environment.TickCount64 + 180;
+                while (Environment.TickCount64 < deadline)
+                {
+                    var n = ReadOverlapped(handle, rx, (uint)Math.Max(15, deadline - Environment.TickCount64));
+                    if (n < 10) break;
+
+                    if (rx[0] == 0x08 && rx[1] == 0x04)
+                    {
+                        var pct = rx[6];
+                        var charging = rx[7] == 0x01;
+                        if (pct is >= 1 and <= 100)
+                        {
+                            return new VendorHidReading
+                            {
+                                Key = $"{vid:X4}_{pid:X4}_COMPX",
+                                Vid = vid,
+                                Pid = pid,
+                                Name = productName,
+                                ProtocolLabel = "USB Receiver (CompX)",
+                                BatteryPercent = pct,
+                                IsConnected = true,
+                                IsCharging = charging
+                            };
+                        }
+                        // If pct == 0, check voltage bytes 8..9 (big-endian mV)
+                        var mv = (rx[8] << 8) | rx[9];
+                        if (mv is >= 3000 and <= 4500)
+                        {
+                            return new VendorHidReading
+                            {
+                                Key = $"{vid:X4}_{pid:X4}_COMPX",
+                                Vid = vid,
+                                Pid = pid,
+                                Name = productName,
+                                ProtocolLabel = "USB Receiver (CompX)",
+                                BatteryPercent = EstimateLiPoPercent(mv),
+                                IsConnected = true,
+                                IsCharging = charging
+                            };
+                        }
+                    }
+                }
+            }
+        }
+
+        // Variant B: CompX 65-byte protocol (00 0D B0 01 00 00 00 05 ...)
+        if (outLen == 65 && inLen == 65)
+        {
+            var tx = new byte[65];
+            tx[0] = 0x00;
+            tx[1] = 0x0D;
+            tx[2] = 0xB0;
+            tx[3] = 0x01;
+            tx[7] = 0x05;
+
+            if (WriteOverlapped(handle, tx, timeoutMs: 120))
+            {
+                var rx = new byte[65];
+                var deadline = Environment.TickCount64 + 180;
+                while (Environment.TickCount64 < deadline)
+                {
+                    var n = ReadOverlapped(handle, rx, (uint)Math.Max(15, deadline - Environment.TickCount64));
+                    if (n < 12) break;
+
+                    if (rx[7] == 0x05 && rx[9] <= 100)
+                    {
+                        var pct = rx[9];
+                        if (pct == 0 && rx[10] == 0) continue; // Offline / no mouse connected
+                        return new VendorHidReading
+                        {
+                            Key = $"{vid:X4}_{pid:X4}_COMPX65",
+                            Vid = vid,
+                            Pid = pid,
+                            Name = productName,
+                            ProtocolLabel = "USB Receiver (2.4GHz)",
+                            BatteryPercent = pct,
+                            IsConnected = true,
+                            IsCharging = rx[10] == 0x01
+                        };
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    #endregion
+
+    #region Razer Wireless (90-byte Feature Report)
+
+    private static VendorHidReading? QueryRazerWireless(
+        SafeFileHandle handle,
+        ushort featureLen,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        var bufLen = Math.Max((int)featureLen, 91);
+        byte[] txIds = [0x1F, 0x3F];
+
+        foreach (var txId in txIds)
+        {
+            var resp = SendRazerFeatureCommand(handle, bufLen, txId, cmdClass: 0x07, cmdId: 0x80, dataSize: 0x02);
+            if (resp is null) continue;
+
+            // Response payload starts at index 1 (after Report ID 0x00):
+            // [1]=status (0x02=success), [7]=cmdClass, [8]=cmdId, [10]=battery (0..255)
+            if (resp[1] == 0x02 && resp[7] == 0x07 && resp[8] == 0x80)
+            {
+                var rawBat = resp[10];
+                var pct = (int)Math.Clamp(Math.Round(rawBat * 100.0 / 255.0), 0, 100);
+
+                var isCharging = false;
+                var chgResp = SendRazerFeatureCommand(handle, bufLen, txId, cmdClass: 0x07, cmdId: 0x84, dataSize: 0x02);
+                if (chgResp is not null && chgResp[1] == 0x02 && chgResp[7] == 0x07 && chgResp[8] == 0x84)
+                {
+                    isCharging = chgResp[10] == 0x01;
+                }
+
+                return new VendorHidReading
+                {
+                    Key = $"{vid:X4}_{pid:X4}_RAZER",
+                    Vid = vid,
+                    Pid = pid,
+                    Name = productName,
+                    ProtocolLabel = "USB Receiver (Razer)",
+                    BatteryPercent = pct,
+                    IsConnected = true,
+                    IsCharging = isCharging
+                };
+            }
+        }
+
+        return null;
+    }
+
+    private static byte[]? SendRazerFeatureCommand(
+        SafeFileHandle handle,
+        int bufLen,
+        byte transactionId,
+        byte cmdClass,
+        byte cmdId,
+        byte dataSize)
+    {
+        var buf = new byte[bufLen];
+        buf[0] = 0x00;          // Report ID
+        buf[1] = 0x00;          // Status: new command
+        buf[2] = transactionId; // Transaction ID
+        buf[6] = dataSize;      // Data size
+        buf[7] = cmdClass;      // Command class
+        buf[8] = cmdId;         // Command ID
+
+        // XOR checksum of payload bytes 2..87 (i.e. buf[3..88]) stored at payload byte 88 (buf[89])
+        byte crc = 0;
+        for (var i = 3; i <= 88 && i < bufLen; i++)
+        {
+            crc ^= buf[i];
+        }
+        if (bufLen > 89) buf[89] = crc;
+
+        if (!HidD_SetFeature(handle, buf, (uint)bufLen))
+            return null;
+
+        Thread.Sleep(35);
+
+        var resp = new byte[bufLen];
+        resp[0] = 0x00;
+        if (!HidD_GetFeature(handle, resp, (uint)bufLen))
+            return null;
+
+        return resp;
+    }
+
+    #endregion
+
+    #region SteelSeries & HyperX & Sony Gamepad
+
+    private static VendorHidReading? QuerySteelSeriesWireless(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        // Arctis 7 / 9 / Nova 7 battery query: [0x00, 0x06, 0x18] or [0x00, 0xB0]
+        var tx = new byte[caps.OutputReportByteLength];
+        tx[0] = 0x00;
+        tx[1] = 0x06;
+        tx[2] = 0x18;
+
+        if (!WriteOverlapped(handle, tx, timeoutMs: 120)) return null;
+
+        var rx = new byte[caps.InputReportByteLength];
+        var n = ReadOverlapped(handle, rx, timeoutMs: 180);
+        if (n >= 5 && rx[1] == 0x06 && rx[2] == 0x18 && rx[3] <= 100)
+        {
+            return new VendorHidReading
+            {
+                Key = $"{vid:X4}_{pid:X4}_SS",
+                Vid = vid,
+                Pid = pid,
+                Name = productName,
+                ProtocolLabel = "USB Receiver (SteelSeries)",
+                BatteryPercent = rx[3],
+                IsConnected = true,
+                IsCharging = false
+            };
+        }
+
+        return null;
+    }
+
+    private static VendorHidReading? QueryHyperXWireless(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        // HyperX Cloud II Wireless (0951:1718 / 03F0:018B) battery query
+        if (pid is not (0x1718 or 0x018B)) return null;
+
+        var tx = new byte[caps.OutputReportByteLength];
+        tx[0] = 0x06;
+        tx[1] = 0xFF;
+        tx[2] = 0xBB;
+        tx[3] = 0x02;
+
+        if (!WriteOverlapped(handle, tx, timeoutMs: 120)) return null;
+
+        var rx = new byte[caps.InputReportByteLength];
+        var n = ReadOverlapped(handle, rx, timeoutMs: 180);
+        if (n >= 8 && rx[0] == 0x06 && rx[1] == 0xFF && rx[2] == 0xBB && rx[3] == 0x02 && rx[7] <= 100)
+        {
+            return new VendorHidReading
+            {
+                Key = $"{vid:X4}_{pid:X4}_HX",
+                Vid = vid,
+                Pid = pid,
+                Name = productName,
+                ProtocolLabel = "USB Receiver (HyperX)",
+                BatteryPercent = rx[7],
+                IsConnected = true,
+                IsCharging = false
+            };
+        }
+
+        return null;
+    }
+
+    private static VendorHidReading? QuerySonyGamepad(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName)
+    {
+        var rx = new byte[caps.InputReportByteLength];
+        var n = ReadOverlapped(handle, rx, timeoutMs: 120);
+        if (n < 55) return null;
+
+        // DualSense USB (Report 0x01, byte 53) or BT (Report 0x31, byte 54)
+        if (pid is 0x0CE6 or 0x0DF2)
+        {
+            var batByte = rx[0] == 0x01 ? rx[53] : (rx[0] == 0x31 && n > 54 ? rx[54] : (byte)0xFF);
+            if (batByte != 0xFF)
+            {
+                var level = Math.Min(10, (batByte & 0x0F) + 1) * 10;
+                var charging = ((batByte >> 4) & 0x0F) is 1 or 2;
+                return new VendorHidReading
+                {
+                    Key = $"{vid:X4}_{pid:X4}_SONY",
+                    Vid = vid,
+                    Pid = pid,
+                    Name = string.IsNullOrWhiteSpace(productName) ? "DualSense Wireless Controller" : productName,
+                    ProtocolLabel = "PlayStation HID",
+                    BatteryPercent = level,
+                    IsConnected = true,
+                    IsCharging = charging
+                };
+            }
+        }
+
+        return null;
+    }
+
+    #endregion
+
+    #region Logitech HID++ 2.0 & G435 (046D:0ADF)
+
+    private static void QueryLogitechHidpp(
+        SafeFileHandle handle,
+        HIDP_CAPS caps,
+        ushort vid,
+        ushort pid,
+        string productName,
+        List<VendorHidReading> readings,
+        CancellationToken ct)
+    {
+        var outReportLen = (int)caps.OutputReportByteLength;
+        var inReportLen = (int)caps.InputReportByteLength;
+        var reportId = outReportLen >= 20 ? ReportIdLong : ReportIdShort;
+
+        var directReading = ProbeHidppDeviceIndex(handle, reportId, outReportLen, inReportLen, vid, pid, 0xFF, productName);
+        if (directReading is not null)
+        {
+            readings.Add(directReading);
+            return;
+        }
+
+        for (byte slot = 1; slot <= 6; slot++)
+        {
+            if (ct.IsCancellationRequested) break;
+            var slotReading = ProbeHidppDeviceIndex(handle, reportId, outReportLen, inReportLen, vid, pid, slot, productName);
+            if (slotReading is not null)
+            {
+                readings.Add(slotReading);
+            }
+        }
+    }
+
+    private static VendorHidReading? ProbeHidppDeviceIndex(
         SafeFileHandle handle,
         byte reportId,
         int outReportLen,
@@ -367,10 +752,8 @@ public sealed class UsbReceiverBatteryService
         byte devIdx,
         string fallbackName)
     {
-        // Fast probe: query Unified Battery (0x1004). If device doesn't respond at all, stop immediately!
         var unifiedIdx = GetHidppFeatureIndex(handle, reportId, outReportLen, inReportLen, devIdx, FeatUnifiedBattery, out var responded);
-        if (!responded)
-            return null;
+        if (!responded) return null;
 
         int? batteryPercent = null;
         var isCharging = false;
@@ -418,46 +801,25 @@ public sealed class UsbReceiverBatteryService
 
         var resolvedName = TryReadHidppDeviceName(handle, reportId, outReportLen, inReportLen, devIdx) ?? fallbackName;
 
-        return new HidppReading
+        return new VendorHidReading
         {
-            Key = $"{vid:X4}:{pid:X4}:{devIdx:X2}",
+            Key = $"{vid:X4}_{pid:X4}_{devIdx:X2}",
             Vid = vid,
             Pid = pid,
-            DeviceIndex = devIdx,
             Name = resolvedName,
+            ProtocolLabel = "USB Receiver (HID++)",
             BatteryPercent = batteryPercent,
             IsConnected = true,
             IsCharging = isCharging
         };
     }
 
-    private static byte GetHidppFeatureIndex(
-        SafeFileHandle handle,
-        byte reportId,
-        int outReportLen,
-        int inReportLen,
-        byte devIdx,
-        ushort featureId,
-        out bool deviceResponded)
+    private static byte GetHidppFeatureIndex(SafeFileHandle handle, byte reportId, int outReportLen, int inReportLen, byte devIdx, ushort featureId, out bool deviceResponded)
     {
         deviceResponded = false;
-        var resp = SendHidppCommand(
-            handle,
-            reportId,
-            outReportLen,
-            inReportLen,
-            devIdx,
-            featureIndex: 0x00,
-            functionId: 0x00,
-            param0: (byte)(featureId >> 8),
-            param1: (byte)(featureId & 0xFF));
-
-        if (resp is null || resp.Length < 5)
-            return 0;
-
-        if (resp[2] is 0xFF or 0x8F)
-            return 0;
-
+        var resp = SendHidppCommand(handle, reportId, outReportLen, inReportLen, devIdx, 0x00, 0x00, (byte)(featureId >> 8), (byte)(featureId & 0xFF));
+        if (resp is null || resp.Length < 5) return 0;
+        if (resp[2] is 0xFF or 0x8F) return 0;
         deviceResponded = true;
         return resp[4];
     }
@@ -467,7 +829,7 @@ public sealed class UsbReceiverBatteryService
         var nameFeatIdx = GetHidppFeatureIndex(handle, reportId, outReportLen, inReportLen, devIdx, FeatDeviceName, out _);
         if (nameFeatIdx == 0) return null;
 
-        var countResp = SendHidppCommand(handle, reportId, outReportLen, inReportLen, devIdx, nameFeatIdx, functionId: 0x00);
+        var countResp = SendHidppCommand(handle, reportId, outReportLen, inReportLen, devIdx, nameFeatIdx, 0x00);
         if (countResp is null || countResp.Length < 5) return null;
 
         var totalLen = Math.Min((int)countResp[4], 48);
@@ -475,12 +837,10 @@ public sealed class UsbReceiverBatteryService
 
         var bytes = new List<byte>(totalLen);
         var chunkSize = Math.Max(1, Math.Min(outReportLen, 20) - 4);
-
         for (var offset = 0; offset < totalLen; offset += chunkSize)
         {
-            var chunkResp = SendHidppCommand(handle, reportId, outReportLen, inReportLen, devIdx, nameFeatIdx, functionId: 0x01, param0: (byte)offset);
+            var chunkResp = SendHidppCommand(handle, reportId, outReportLen, inReportLen, devIdx, nameFeatIdx, 0x01, (byte)offset);
             if (chunkResp is null || chunkResp.Length <= 4) break;
-
             var take = Math.Min(totalLen - offset, chunkResp.Length - 4);
             for (var i = 0; i < take; i++)
             {
@@ -495,17 +855,7 @@ public sealed class UsbReceiverBatteryService
         return string.IsNullOrWhiteSpace(name) ? null : name;
     }
 
-    private static byte[]? SendHidppCommand(
-        SafeFileHandle handle,
-        byte reportId,
-        int outReportLen,
-        int inReportLen,
-        byte devIdx,
-        byte featureIndex,
-        byte functionId,
-        byte param0 = 0,
-        byte param1 = 0,
-        byte param2 = 0)
+    private static byte[]? SendHidppCommand(SafeFileHandle handle, byte reportId, int outReportLen, int inReportLen, byte devIdx, byte featureIndex, byte functionId, byte param0 = 0, byte param1 = 0, byte param2 = 0)
     {
         var outBuf = new byte[outReportLen];
         outBuf[0] = reportId;
@@ -516,73 +866,22 @@ public sealed class UsbReceiverBatteryService
         if (outReportLen > 5) outBuf[5] = param1;
         if (outReportLen > 6) outBuf[6] = param2;
 
-        if (!WriteOverlapped(handle, outBuf, timeoutMs: 120))
-            return null;
+        if (!WriteOverlapped(handle, outBuf, timeoutMs: 120)) return null;
 
         var inBuf = new byte[inReportLen];
         var deadline = Environment.TickCount64 + 150;
-
         while (Environment.TickCount64 < deadline)
         {
-            var remaining = (uint)Math.Max(15, deadline - Environment.TickCount64);
-            var n = ReadOverlapped(handle, inBuf, remaining);
+            var n = ReadOverlapped(handle, inBuf, (uint)Math.Max(15, deadline - Environment.TickCount64));
             if (n < 5) break;
-
             if (inBuf[1] != devIdx) continue;
             if (inBuf[2] is 0xFF or 0x8F) return inBuf[..n];
             if (inBuf[2] == featureIndex && (inBuf[3] & 0x0F) == SwId) return inBuf[..n];
         }
-
         return null;
     }
 
-    private static bool WriteOverlapped(SafeFileHandle handle, byte[] buffer, uint timeoutMs)
-    {
-        using var evt = new ManualResetEvent(false);
-        var ov = new NativeOverlappedEx { EventHandle = evt.SafeWaitHandle.DangerousGetHandle() };
-
-        var ok = WriteFile(handle, buffer, (uint)buffer.Length, out _, ref ov);
-        if (ok) return true;
-
-        var err = Marshal.GetLastWin32Error();
-        if (err != ERROR_IO_PENDING) return false;
-
-        if (WaitForSingleObject(ov.EventHandle, timeoutMs) == WAIT_OBJECT_0)
-        {
-            return GetOverlappedResult(handle, ref ov, out _, false);
-        }
-
-        CancelIoEx(handle, ref ov);
-        GetOverlappedResult(handle, ref ov, out _, true);
-        return false;
-    }
-
-    private static int ReadOverlapped(SafeFileHandle handle, byte[] buffer, uint timeoutMs)
-    {
-        using var evt = new ManualResetEvent(false);
-        var ov = new NativeOverlappedEx { EventHandle = evt.SafeWaitHandle.DangerousGetHandle() };
-
-        var ok = ReadFile(handle, buffer, (uint)buffer.Length, out var bytesRead, ref ov);
-        if (ok) return (int)bytesRead;
-
-        var err = Marshal.GetLastWin32Error();
-        if (err != ERROR_IO_PENDING) return 0;
-
-        if (WaitForSingleObject(ov.EventHandle, timeoutMs) == WAIT_OBJECT_0)
-        {
-            return GetOverlappedResult(handle, ref ov, out bytesRead, false) ? (int)bytesRead : 0;
-        }
-
-        CancelIoEx(handle, ref ov);
-        GetOverlappedResult(handle, ref ov, out _, true);
-        return 0;
-    }
-
-    /// <summary>
-    /// Reads battery voltage from Logitech G435 LIGHTSPEED (046D:0ADF) via its 65-byte CRC16/XMODEM
-    /// Holtek USB bridge protocol, then cleanly restores bridge mode (0x85 0x02).
-    /// </summary>
-    private static HidppReading? QueryLogitechG435Crc64(SafeFileHandle handle, ushort vid, ushort pid, string productName)
+    private static VendorHidReading? QueryLogitechG435Crc64(SafeFileHandle handle, ushort vid, ushort pid, string productName)
     {
         byte[] enable = [1];
         byte[] disable = [2];
@@ -615,93 +914,66 @@ public sealed class UsbReceiverBatteryService
         {
             if (sessionStarted)
             {
-                var closeFrame = G435MakeFrame(0x85, disable);
-                WriteOverlapped(handle, closeFrame, timeoutMs: 120);
+                WriteOverlapped(handle, G435MakeFrame(0x85, disable), timeoutMs: 120);
             }
         }
 
-        if (millivolts < 2500 || millivolts > 4500)
-            return null;
+        if (millivolts < 2500 || millivolts > 4500) return null;
 
-        return new HidppReading
+        return new VendorHidReading
         {
-            Key = $"{vid:X4}:{pid:X4}:G435",
+            Key = $"{vid:X4}_{pid:X4}_FF",
             Vid = vid,
             Pid = pid,
-            DeviceIndex = 0xFF,
             Name = productName,
+            ProtocolLabel = "USB Receiver (Lightspeed)",
             BatteryPercent = EstimateLiPoPercent(millivolts),
             IsConnected = true,
             IsCharging = false
         };
     }
 
-    private static bool G435SendPa(
-        SafeFileHandle handle,
-        byte category,
-        byte lengthField,
-        byte[] payload,
-        ref byte sequence,
-        uint waitMs,
-        out int millivolts)
+    private static bool G435SendPa(SafeFileHandle handle, byte category, byte lengthField, byte[] payload, ref byte sequence, uint waitMs, out int millivolts)
     {
         var currentSeq = sequence++;
         var body = new byte[5 + payload.Length];
-        body[0] = 0x50; // 'P'
-        body[1] = 0x41; // 'A'
+        body[0] = 0x50;
+        body[1] = 0x41;
         body[2] = category;
         body[3] = currentSeq;
         body[4] = lengthField;
         Array.Copy(payload, 0, body, 5, payload.Length);
-
         return G435Transact(handle, 0x80, body, waitMs, category == 0x06 ? currentSeq : -1, out millivolts);
     }
 
-    private static bool G435Transact(
-        SafeFileHandle handle,
-        byte command,
-        byte[] body,
-        uint waitMs,
-        int expectedBatterySeq,
-        out int millivolts)
+    private static bool G435Transact(SafeFileHandle handle, byte command, byte[] body, uint waitMs, int expectedBatterySeq, out int millivolts)
     {
         millivolts = -1;
-        var frame = G435MakeFrame(command, body);
-        if (!WriteOverlapped(handle, frame, timeoutMs: 150))
-            return false;
+        if (!WriteOverlapped(handle, G435MakeFrame(command, body), timeoutMs: 150)) return false;
 
         var inBuf = new byte[65];
         var deadline = Environment.TickCount64 + waitMs;
-
         while (Environment.TickCount64 < deadline)
         {
-            var remaining = (uint)Math.Max(10, deadline - Environment.TickCount64);
-            var n = ReadOverlapped(handle, inBuf, remaining);
+            var n = ReadOverlapped(handle, inBuf, (uint)Math.Max(10, deadline - Environment.TickCount64));
             if (n <= 0) break;
-
             if (expectedBatterySeq >= 0)
             {
                 var start = n == 65 ? 1 : 0;
                 var mv = G435ParseBatteryForSequence(inBuf, start, n - start, expectedBatterySeq);
-                if (mv >= 0)
-                {
-                    millivolts = mv;
-                    return true;
-                }
+                if (mv >= 0) { millivolts = mv; return true; }
             }
         }
-
         return true;
     }
 
     private static byte[] G435MakeFrame(byte command, byte[] body)
     {
         var output = new byte[65];
-        output[0] = 0x00; // Report ID 0
+        output[0] = 0x00;
         output[1] = command;
         output[2] = (byte)body.Length;
         Array.Copy(body, 0, output, 5, Math.Min(body.Length, 60));
-
         var crc = Crc16Xmodem(output, 1, 64);
         output[3] = (byte)(crc & 0xFF);
         output[4] = (byte)(crc >> 8);
@@ -715,9 +987,7 @@ public sealed class UsbReceiverBatteryService
         {
             crc ^= (ushort)(data[i] << 8);
             for (var bit = 0; bit < 8; bit++)
-            {
                 crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
-            }
         }
         return crc;
     }
@@ -726,20 +996,46 @@ public sealed class UsbReceiverBatteryService
     {
         for (var offset = startOffset; offset + 15 <= startOffset + length; offset++)
         {
-            if (bytes[offset] != 0x50 || bytes[offset + 1] != 0x49) continue; // 'P','I'
+            if (bytes[offset] != 0x50 || bytes[offset + 1] != 0x49) continue;
             if (bytes[offset + 2] is not (1 or 6)) continue;
-
             var payloadLen = bytes[offset + 8] + (bytes[offset + 9] << 8);
             if (payloadLen < 5 || payloadLen > (startOffset + length) - offset - 10) continue;
-
             if (bytes[offset + 10] != 6 || (bytes[offset + 11] & 0x80) == 0 || bytes[offset + 12] != 0) continue;
             if (sequence >= 0 && (bytes[offset + 11] & 0x7F) != (sequence & 0x7F)) continue;
-
             var mv = bytes[offset + 13] | (bytes[offset + 14] << 8);
-            if (mv is >= 2500 and <= 4500)
-                return mv;
+            if (mv is >= 2500 and <= 4500) return mv;
         }
         return -1;
+    }
+
+    #endregion
+
+    #region Overlapped I/O & PnP Scanning
+
+    private static bool WriteOverlapped(SafeFileHandle handle, byte[] buffer, uint timeoutMs)
+    {
+        using var evt = new ManualResetEvent(false);
+        var ov = new NativeOverlappedEx { EventHandle = evt.SafeWaitHandle.DangerousGetHandle() };
+        if (WriteFile(handle, buffer, (uint)buffer.Length, out _, ref ov)) return true;
+        if (Marshal.GetLastWin32Error() != ERROR_IO_PENDING) return false;
+        if (WaitForSingleObject(ov.EventHandle, timeoutMs) == WAIT_OBJECT_0)
+            return GetOverlappedResult(handle, ref ov, out _, false);
+        CancelIoEx(handle, ref ov);
+        GetOverlappedResult(handle, ref ov, out _, true);
+        return false;
+    }
+
+    private static int ReadOverlapped(SafeFileHandle handle, byte[] buffer, uint timeoutMs)
+    {
+        using var evt = new ManualResetEvent(false);
+        var ov = new NativeOverlappedEx { EventHandle = evt.SafeWaitHandle.DangerousGetHandle() };
+        if (ReadFile(handle, buffer, (uint)buffer.Length, out var bytesRead, ref ov)) return (int)bytesRead;
+        if (Marshal.GetLastWin32Error() != ERROR_IO_PENDING) return 0;
+        if (WaitForSingleObject(ov.EventHandle, timeoutMs) == WAIT_OBJECT_0)
+            return GetOverlappedResult(handle, ref ov, out bytesRead, false) ? (int)bytesRead : 0;
+        CancelIoEx(handle, ref ov);
+        GetOverlappedResult(handle, ref ov, out _, true);
+        return 0;
     }
 
     private static int EstimateLiPoPercent(int millivolts) => millivolts switch
@@ -767,9 +1063,7 @@ public sealed class UsbReceiverBatteryService
         {
             if (!instanceId.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase) &&
                 !instanceId.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
-            {
                 continue;
-            }
 
             if (CM_Locate_DevNodeW(out var devInst, instanceId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
                 continue;
@@ -794,7 +1088,10 @@ public sealed class UsbReceiverBatteryService
             var devClass = GetStringProperty(devInst, DEVPKEY_Device_Class);
             if (!string.IsNullOrWhiteSpace(devClass))
             {
-                info.Classes.Add(devClass.Trim());
+                var trimmed = devClass.Trim();
+                info.Classes.Add(trimmed);
+                if (trimmed.Equals("Mouse", StringComparison.OrdinalIgnoreCase)) info.MouseNodeCount++;
+                else if (trimmed.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)) info.KeyboardNodeCount++;
             }
 
             var busDesc = GetStringProperty(devInst, DEVPKEY_Device_BusReportedDeviceDesc);
@@ -819,7 +1116,7 @@ public sealed class UsbReceiverBatteryService
         {
             var info = kvp.Value;
             if (string.IsNullOrWhiteSpace(info.Name)) continue;
-            if (LooksLikeWirelessReceiver(info.Name))
+            if (LooksLikeWirelessReceiver(info.Name, info.Vid))
             {
                 wireless[kvp.Key] = info;
             }
@@ -828,42 +1125,67 @@ public sealed class UsbReceiverBatteryService
         return wireless;
     }
 
-    private static bool LooksLikeWirelessReceiver(string name)
+    private static bool LooksLikeWirelessReceiver(string name, ushort vid)
     {
         var lower = name.ToLowerInvariant();
         string[] keywords =
         [
             "wireless", "receiver", "dongle", "2.4g", "2.4 ghz",
-            "lightspeed", "unifying", "logi bolt", "hyperspeed", "slipstream"
+            "lightspeed", "unifying", "logi bolt", "hyperspeed", "slipstream",
+            "vxe", "atk ", "mchose", "attack shark", "zaopin", "darmoshark",
+            "dareu", "e-dra", "edra", "rapoo", "aula", "royal kludge", "keychron"
         ];
         foreach (var k in keywords)
         {
             if (lower.Contains(k, StringComparison.OrdinalIgnoreCase)) return true;
         }
-        return false;
+        return CompXCompatibleVids.Contains(vid);
     }
 
-    private static DeviceCategory ClassifyUsbDevice(string name, HashSet<string>? classes)
+    private static DeviceCategory ClassifyUsbDevice(string name, UsbContainerInfo? container)
     {
         var lower = name.ToLowerInvariant();
-        if (lower.Contains("headset") || lower.Contains("headphone") || lower.Contains("earbud") || lower.Contains("g435") || lower.Contains("g733") || lower.Contains("g535"))
-            return DeviceCategory.Headphones;
-        if (lower.Contains("mouse") || lower.Contains("g pro") || lower.Contains("g304") || lower.Contains("g305") || lower.Contains("g502") || lower.Contains("mx master") || lower.Contains("viper") || lower.Contains("deathadder"))
-            return DeviceCategory.Mouse;
-        if (lower.Contains("keyboard") || lower.Contains("mx keys") || lower.Contains("keychron"))
-            return DeviceCategory.Keyboard;
-        if (lower.Contains("controller") || lower.Contains("gamepad") || lower.Contains("xbox"))
+
+        if (ContainsAny(lower, "controller", "gamepad", "xbox", "dualsense", "dualshock", "flydigi", "gamesir", "8bitdo"))
             return DeviceCategory.Gamepad;
 
-        if (classes is not null)
+        if (ContainsAny(lower, "headset", "headphone", "earbud", "g435", "g733", "g535", "arctis", "cloud ", "hs80", "virtuoso", "barracuda", "blackshark", "mchose v9", "mchose s9", "dareu eh", "edra eh"))
+            return DeviceCategory.Headphones;
+
+        if (ContainsAny(lower,
+                "mouse", "vxe", "rise+", "r1 se", "r1 pro", "mad r", "dragonfly", "atk f1", "atk x1", "atk z1", "atk a9",
+                "mchose a5", "mchose a7", "mchose l7", "mchose m7", "mchose g3", "mchose ax5",
+                "attack shark", "zaopin", "darmoshark", "aj139", "aj159", "aj179", "aj199",
+                "dareu a950", "dareu em", "e-dra em", "edra em", "rapoo vt", "delux m800", "delux m900",
+                "g pro", "superlight", "g304", "g305", "g502", "mx master", "viper", "deathadder", "basilisk", "orochi", "aerox"))
+            return DeviceCategory.Mouse;
+
+        if (ContainsAny(lower,
+                "keyboard", "mx keys", "keychron", "m71", "aula ", "mchose g75", "mchose gx87", "mchose k99",
+                "dareu ek", "e-dra ek", "edra ek", "akko", "monsgeek", "royal kludge", "rk", "ak820", "rainy75", "blackwidow", "huntsman"))
+            return DeviceCategory.Keyboard;
+
+        if (container is not null)
         {
-            if (classes.Contains("MEDIA") || classes.Contains("AudioEndpoint")) return DeviceCategory.Headphones;
-            if (classes.Contains("Mouse") && !classes.Contains("Keyboard")) return DeviceCategory.Mouse;
-            if (classes.Contains("Keyboard") && !classes.Contains("Mouse")) return DeviceCategory.Keyboard;
-            if (classes.Contains("Mouse")) return DeviceCategory.Mouse;
+            if (container.Classes.Contains("MEDIA") || container.Classes.Contains("AudioEndpoint")) return DeviceCategory.Headphones;
+            var hasMouse = container.Classes.Contains("Mouse");
+            var hasKeyboard = container.Classes.Contains("Keyboard");
+            if (hasMouse && !hasKeyboard) return DeviceCategory.Mouse;
+            if (hasKeyboard && !hasMouse) return DeviceCategory.Keyboard;
+            if (hasMouse && hasKeyboard)
+                return container.KeyboardNodeCount > container.MouseNodeCount ? DeviceCategory.Keyboard : DeviceCategory.Mouse;
         }
 
         return DeviceCategory.Other;
+    }
+
+    private static bool ContainsAny(string haystack, params string[] needles)
+    {
+        foreach (var n in needles)
+        {
+            if (haystack.Contains(n, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     private static bool TryParseVidPid(string instanceId, out ushort vid, out ushort pid)
@@ -879,22 +1201,21 @@ public sealed class UsbReceiverBatteryService
                && ushort.TryParse(instanceId.AsSpan(pidIdx + 4, 4), System.Globalization.NumberStyles.HexNumber, null, out pid);
     }
 
+    private static bool TryParseVidPidFromHidPath(string path, out ushort vid, out ushort pid) =>
+        TryParseVidPid(path, out vid, out pid);
+
     private static List<string> EnumerateHidDevicePaths()
     {
         var paths = new List<string>();
         HidD_GetHidGuid(out var hidGuid);
 
         var devInfo = SetupDiGetClassDevsW(in hidGuid, null, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-        if (devInfo == IntPtr.Zero || devInfo == new IntPtr(-1))
-            return paths;
+        if (devInfo == IntPtr.Zero || devInfo == new IntPtr(-1)) return paths;
 
         try
         {
             uint index = 0;
-            var ifaceData = new SP_DEVICE_INTERFACE_DATA
-            {
-                cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>()
-            };
+            var ifaceData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
 
             while (SetupDiEnumDeviceInterfaces(devInfo, IntPtr.Zero, in hidGuid, index++, ref ifaceData))
             {
@@ -907,12 +1228,8 @@ public sealed class UsbReceiverBatteryService
                     Marshal.WriteInt32(detailBuf, IntPtr.Size == 8 ? 8 : 6);
                     if (SetupDiGetDeviceInterfaceDetailW(devInfo, ref ifaceData, detailBuf, requiredSize, out _, IntPtr.Zero))
                     {
-                        var pathPtr = IntPtr.Add(detailBuf, 4);
-                        var path = Marshal.PtrToStringUni(pathPtr);
-                        if (!string.IsNullOrWhiteSpace(path))
-                        {
-                            paths.Add(path);
-                        }
+                        var path = Marshal.PtrToStringUni(IntPtr.Add(detailBuf, 4));
+                        if (!string.IsNullOrWhiteSpace(path)) paths.Add(path);
                     }
                 }
                 finally
@@ -932,9 +1249,7 @@ public sealed class UsbReceiverBatteryService
     private static string? GetProductString(SafeFileHandle handle)
     {
         var buf = new char[128];
-        if (!HidD_GetProductString(handle, buf, (uint)(buf.Length * 2)))
-            return null;
-
+        if (!HidD_GetProductString(handle, buf, (uint)(buf.Length * 2))) return null;
         var str = new string(buf).TrimEnd('\0').Trim();
         return string.IsNullOrWhiteSpace(str) ? null : str;
     }
@@ -986,4 +1301,6 @@ public sealed class UsbReceiverBatteryService
         var str = Encoding.Unicode.GetString(data).TrimEnd('\0');
         return string.IsNullOrWhiteSpace(str) ? null : str;
     }
+
+    #endregion
 }

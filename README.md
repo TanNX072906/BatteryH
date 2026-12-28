@@ -37,11 +37,15 @@
 
 | Nhóm thiết bị | Phương thức đọc pin | Trạng thái |
 | :--- | :--- | :---: |
-| **Bluetooth Classic (HFP)** *(tai nghe, loa: Sony, Edifier, Bose, JBL, G435 BT...)* | Windows PnP `DEVPKEY_Bluetooth_Battery` | ✅ Hỗ trợ đầy đủ |
-| **Bluetooth LE (BLE)** *(chuột, bàn phím: M71, Keychron, MX, Inphic, BT5.0...)* | Windows PnP + BLE GATT Battery Service (`0x180F` / `0x2A19`) | ✅ Hỗ trợ đầy đủ |
+| **Bluetooth Classic (HFP)** *(Sony, Edifier, Bose, JBL, Soundcore, G435 BT...)* | Windows PnP `DEVPKEY_Bluetooth_Battery` | ✅ Hỗ trợ đầy đủ |
+| **Bluetooth LE (BLE)** *(VXE, ATK, MCHOSE, Attack Shark, M71, AULA, Dareu, E-Dra, Keychron, Akko, Inphic...)* | Windows PnP + BLE GATT Battery Service (`0x180F` / `0x2A19`) | ✅ Hỗ trợ đầy đủ |
+| **Chuột 2.4GHz nền tảng CompX / CX52850** *(VXE R1/Mad R, ATK, VGN, MCHOSE, Attack Shark, Zaopin, Darmoshark, Dareu, E-Dra, Ajazz, Delux, Kysona)* | Native Win32 HID CompX 17-byte (`0x08 0x04`) & 65-byte (`0x0D 0xB0`) | ✅ Hỗ trợ đầy đủ |
+| **Razer Wireless** *(Viper, DeathAdder, Basilisk, Orochi, Cobra, BlackWidow, DeathStalker...)* | Razer 90-byte HID Feature Report (`0x07 0x80` / `0x84`) | ✅ Hỗ trợ đầy đủ |
 | **Logitech USB Receiver** *(Unifying, Logi Bolt, Lightspeed: MX, G304/305, G502, G Pro, G733...)* | Native Win32 HID + **Logitech HID++ 2.0** (`0x1004` / `0x1000` / `0x1001`) | ✅ Hỗ trợ đầy đủ |
 | **Logitech G435 LIGHTSPEED (`046D:0ADF`)** | Giao thức Holtek 65-byte CRC-16/XMODEM | ✅ Hỗ trợ đầy đủ |
-| **Đầu thu USB 2.4GHz OEM khác** | Nhận diện thiết bị qua PnP `ContainerId` | ⚠️ Hiện thiết bị (`N/A` nếu hãng khóa giao thức) |
+| **SteelSeries &amp; HyperX Wireless** *(Arctis/Nova, Cloud II Wireless)* | Native Win32 HID vendor battery query | ✅ Hỗ trợ |
+| **Tay cầm game (Xbox / Flydigi / GameSir / 8BitDo / DualSense)** | Windows **XInput** (`xinput1_4.dll`) &amp; PlayStation HID | ✅ Hỗ trợ đầy đủ |
+| **Đầu thu USB 2.4GHz OEM đóng khác** | Nhận diện thiết bị qua PnP `ContainerId` | ⚠️ Hiện thiết bị (`N/A` nếu hãng khóa giao thức) |
 
 ---
 
@@ -50,12 +54,12 @@
 Truy cập trang [**Releases**](https://github.com/TanNX072906/BatteryH/releases/latest) để tải phiên bản mới nhất:
 
 ### Cách 1: Bộ cài đặt Windows Installer *(Khuyên dùng)*
-1. Tải file **`BatteryH-Setup-1.0.0.exe`**.
+1. Tải file **`BatteryH-Setup-1.1.0.exe`**.
 2. Chạy file cài đặt *(không yêu cầu quyền Administrator, đã tích hợp sẵn .NET 8 Runtime)*.
 3. Tích chọn **Tự khởi động cùng Windows** nếu muốn app chạy tự động khi mở máy.
 
 ### Cách 2: Bản Portable (Không cần cài đặt)
-1. Tải file **`BatteryH-1.0.0-win-x64-portable.zip`**.
+1. Tải file **`BatteryH-1.1.0-win-x64-portable.zip`**.
 2. Giải nén ra bất kỳ thư mục nào và chạy trực tiếp **`BatteryH.exe`**.
 
 > **Lưu ý Windows SmartScreen:** Vì đây là dự án mã nguồn mở chưa mua chứng chỉ số EV trả phí, lần đầu chạy Windows có thể hiện cảnh báo *Windows protected your PC*. Bạn chỉ cần bấm **More info** → **Run anyway**.
